@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Loading…</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b0b0c">
+<link rel="preload" href="/vendor/archivo/archivo-var.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/buyer.css">
+<script src="/assets/config.js"></script>
+<script type="importmap">{"imports": {"three": "/vendor/three/three.module.min.js", "three/addons/": "/vendor/three/addons/", "three/examples/jsm/": "/vendor/three/addons/", "three-mesh-bvh": "/vendor/three-mesh-bvh/index.module.js"}}</script>
+</head>
+<body>
+<main class="bp" id="bp">
+  <div class="bp-view" id="bpView" aria-label="The building in 3D. Drag to turn it, pinch or scroll to zoom." role="img"></div>
+
+  <header class="bp-head">
+    <div class="bp-brand" id="bpBrand"></div>
+    <h1 class="bp-name" id="bpName"></h1>
+    <p class="bp-tag" id="bpTag"></p>
+    <p class="bp-where" id="bpWhere"></p>
+  </header>
+
+  <nav class="bp-bar" id="bpBar" aria-label="Explore the building" hidden>
+    <button type="button" class="bp-btn primary" id="bpContactBtn" aria-controls="bpContact" aria-expanded="false">Contact</button>
+  </nav>
+
+  <section class="bp-sheet" id="bpContact" hidden aria-labelledby="bpContactTitle">
+    <div class="bp-sheet-head"><h2 id="bpContactTitle">Talk to us</h2><button type="button" class="bp-x" data-close="bpContact" aria-label="Close">×</button></div>
+    <div class="bp-contact" id="bpContactList"></div>
+  </section>
+
+  <div class="bp-hint" id="bpHint" hidden>Drag to turn · pinch to zoom</div>
+
+  <div class="bp-loading" id="bpLoading" role="status" aria-live="polite">
+    <div class="bp-spinner" aria-hidden="true"></div>
+    <p id="bpLoadMsg">Opening the building…</p>
+  </div>
+  <div class="bp-gone" id="bpGone" hidden>
+    <h1>This page is no longer available</h1>
+    <p>The link may have changed, or the page was taken down. Please ask the person who shared it for the new link.</p>
+  </div>
+</main>
+<script type="module" src="/assets/buyer.js"></script>
+</body>
+</html>

@@ -730,3 +730,15 @@ tr:last-child td { border-bottom: 0; }
   .viewer-stage.cam-open .viewer { position: sticky; top: 0; z-index: 5; height: 42vh; min-height: 240px; }
   .viewer-stage.cam-open .cam-panel { height: auto; overflow: visible; }
 }
+
+/* Buyer page panel */
+.buyer-panel { display: grid; gap: 12px; margin-top: 10px; }
+.buyer-panel .bpf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 14px; }
+.buyer-panel .bpf { display: grid; gap: 5px; font-size: 0.92rem; }
+.buyer-panel .bpf input[type=color] { width: 64px; height: 38px; padding: 2px; }
+.buyer-panel .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.buyer-panel .bpf-live { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.buyer-panel .bpf-link { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 360px; }
+.buyer-panel .bpf-link input { flex: 1 1 260px; min-width: 0; }
+.buyer-panel .bpf-qr { display: grid; gap: 8px; justify-items: start; }
+.buyer-panel .bpf-qr img { background: #fff; border-radius: 8px; padding: 6px; }

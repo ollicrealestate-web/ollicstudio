@@ -47,7 +47,7 @@ const PLAN_CUT = 1.3;                 // the section cut: 1.3 m above a floor, a
 const SOLID_FOR_WALKING = new Set(["IfcWall", "IfcWallStandardCase", "IfcColumn", "IfcCurtainWall", "IfcRailing", "IfcWindow", "IfcPlate", "IfcMember", "IfcBuildingElementProxy", "IfcStair", "IfcStairFlight", "IfcFurnishingElement", "IfcFurniture"]);
 const lowPower = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4;
 
-export function createViewer(host, { onSelect } = {}) {
+export function createViewer(host, { onSelect, readOnly = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -481,6 +481,7 @@ export function createViewer(host, { onSelect } = {}) {
     if (moved) return;
     const hit = hitAt(e);
     if (frontPick && hit) { const f = frontPick; frontPick = null; f(hit); return; }
+    if (readOnly) return;   // a page for viewing only (the Buyer page): nothing is selected
     select(hit ? hit.object : null, hit);
   });
   // the orbit turns round what is under the pointer (at its depth on the view's centre line, so the view does not jump),
@@ -1544,6 +1545,12 @@ export function createViewer(host, { onSelect } = {}) {
       const b = frameBox, size = b.getSize(new THREE.Vector3());
       return { storeys: storeys.slice(), rooms: rooms().map(r => r.name), width_m: +size.x.toFixed(1), depth_m: +size.z.toFixed(1), height_m: +size.y.toFixed(1) };
     },
+    /** The view turns slowly round the building (the Buyer page's first screen) until the person touches it. */
+    autoTurn(on, speed = 0.6) { controls.autoRotate = !!on; controls.autoRotateSpeed = speed; redraw(); },
+    get turning() { return controls.autoRotate; },
+    /** Things around the building that are not part of the model (a Buyer page's street and trees): drawn, shadowed, never picked. */
+    addScenery(obj) { obj.userData.scenery = true; scene.add(obj); redraw(); return () => { scene.remove(obj); redraw(); }; },
+    redraw,
     engine() { return { THREE, scene, camera, renderer, elements, storeys, sun, hemi, ground, groundY, frame: frameBox.clone(), host, render: () => renderer.render(scene, camera), resize, sky, site, light: lightNow(), env: () => cubeRT.texture, classic: () => classicOn, quality }; },
   };
 }

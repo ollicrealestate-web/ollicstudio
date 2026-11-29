@@ -529,6 +529,7 @@ async function loadModels() {
     await initLight().catch(() => {}); restoreLight();
     await matPanel?.load();
     await camPanel?.load();
+    if (!$("#buyerPanel").hidden) await buyerPanel?.load();
     window.__ollic = { viewer, modelId: viewerModelId };   // for the browser tests
     const pick = $("#storeySelect");
     pick.replaceChildren(el("option", { value: "" }, "All floors"), ...info.storeys.map(s => el("option", { value: s }, s)));
@@ -577,6 +578,20 @@ document.querySelectorAll("[data-hold]").forEach(b => {
 });
 
 let camPanel = null;
+/* the Buyer page: a public 3D page of this model (one link, a QR code) */
+let buyerPanel = null;
+$("#buyerBtn").onclick = async () => {
+  const p = $("#buyerPanel"), open = p.hidden; p.hidden = !open;
+  $("#buyerBtn").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  if (!buyerPanel) {
+    const { createBuyerPanel } = await import("./buyerpanel.js");
+    buyerPanel = createBuyerPanel({ root: p, viewer: () => viewer, modelId: () => viewerModelId, projectName: () => current?.name, toast,
+      store: { get: id => api.getBuyerPage(id), publish: (id, body) => api.publishBuyerPage(id, body), unpublish: id => api.unpublishBuyerPage(id), qr: (id, origin) => api.buyerPageQr(id, origin) } });
+  }
+  if (!viewerModelId) { toast("Open the 3D model first."); return; }
+  await buyerPanel.load();
+};
 // the Camera settings sit beside the 3D preview (below it on a phone, with the preview kept in sight), so every change shows at once
 $("#camBtn").onclick = () => {
   const p = $("#camPanel"), open = p.hidden; p.hidden = !open;

@@ -23,7 +23,7 @@ from .aps import AutodeskModels
 from .runway import RunwayVideo
 from .prompt_writer import ClaudePromptWriter
 from .vision import CloudflareVision
-from .routes import animation, cameras, cinematic, films, look, materials, models, projects, renders, sketches, videos
+from .routes import animation, buyer, cameras, cinematic, films, look, materials, models, projects, renders, sketches, videos
 from .routes import sketch_ai as sketch_ai_routes
 from .supabase import BackendUnavailable, SupabaseRepository, SupabaseStorage
 
@@ -126,6 +126,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, ver
     app.include_router(cinematic.router, prefix="/api")
     app.include_router(sketches.router, prefix="/api")
     app.include_router(sketch_ai_routes.router, prefix="/api")
+    app.include_router(buyer.router, prefix="/api")
+    app.include_router(buyer.public_router)          # the public Buyer pages: /p/{slug} and /api/public/buyer/{slug}
 
     # The website's public settings come from the server's environment, so keys are
     # entered once (e.g. in Railway's variables). Only public values are sent: the

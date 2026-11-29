@@ -84,6 +84,11 @@ class Repository(Protocol):
     def list_ai_sessions(self, user: CurrentUser) -> list[dict]: ...
     def update_ai_session(self, user: CurrentUser, session_id: str, fields: dict) -> dict | None: ...
     def create_ai_call(self, user: CurrentUser, record: dict) -> dict: ...
+    # Buyer pages
+    def get_buyer_page(self, user: CurrentUser, model_id: str) -> dict | None: ...
+    def put_buyer_page(self, user: CurrentUser, model_id: str, record: dict) -> dict: ...
+    def update_buyer_page(self, user: CurrentUser, model_id: str, fields: dict) -> dict | None: ...
+    def public_buyer_page(self, slug: str) -> dict | None: ...
 
 
 class FileStorage(Protocol):
@@ -92,6 +97,7 @@ class FileStorage(Protocol):
     def remove(self, user: CurrentUser, paths: list[str], bucket: str | None = None) -> None: ...
     def download(self, user: CurrentUser, path: str, bucket: str | None = None) -> bytes: ...
     def signed_urls(self, user: CurrentUser, paths: list[str], bucket: str | None = None, expires_in: int = 3600) -> dict[str, str]: ...
+    def public_url(self, path: str, bucket: str) -> str: ...
 
 
 def _user_headers(settings: Settings, user: CurrentUser) -> dict[str, str]:
@@ -177,6 +183,31 @@ class SupabaseRepository:
         rows = self._call("POST", "/model_cameras", user, params={"on_conflict": "model_id"}, json={**record, "model_id": model_id, "owner_id": user.id},
                           prefer="resolution=merge-duplicates,return=representation")
         return rows[0]
+
+    def get_buyer_page(self, user, model_id):
+        rows = self._call("GET", "/buyer_pages", user, params={"select": "*", "model_id": _eq(model_id), "owner_id": _eq(user.id)})
+        return rows[0] if rows else None
+
+    def put_buyer_page(self, user, model_id, record):
+        rows = self._call("POST", "/buyer_pages", user, params={"on_conflict": "model_id"}, json={**record, "model_id": model_id, "owner_id": user.id},
+                          prefer="resolution=merge-duplicates,return=representation")
+        return rows[0]
+
+    def update_buyer_page(self, user, model_id, fields):
+        rows = self._call("PATCH", "/buyer_pages", user, params={"model_id": _eq(model_id), "owner_id": _eq(user.id)}, json=fields, prefer="return=representation")
+        return rows[0] if rows else None
+
+    def public_buyer_page(self, slug):
+        """A published page's content, read by anyone (no sign-in): through the database's own public function, which
+        returns only what the page shows."""
+        headers = {"apikey": self._s.supabase_anon_key, "Authorization": f"Bearer {self._s.supabase_anon_key}"}
+        try:
+            res = self._http.post("/rpc/buyer_page_public", json={"p_slug": slug}, headers=headers)
+        except httpx.HTTPError as exc:
+            raise BackendUnavailable(f"Supabase could not be reached: {exc.__class__.__name__}") from exc
+        if res.status_code >= 400:
+            raise BackendUnavailable(f"Supabase returned {res.status_code} for the public page")
+        return res.json() if res.content else None
 
     def create_user_material(self, user, record):
         return self._call("POST", "/user_materials", user, json={**record, "owner_id": user.id}, prefer="return=representation")[0]
@@ -412,3 +443,7 @@ class SupabaseStorage:
             url = link if link.startswith("http") else f"{self._s.supabase_url}/storage/v1{link}"
             out[item["path"]] = url
         return out
+
+    def public_url(self, path, bucket):
+        """A file in a public folder (a published Buyer page's model): anyone with the link can open it."""
+        return f"{self._s.supabase_url}/storage/v1/object/public/{bucket}/{quote(path)}"

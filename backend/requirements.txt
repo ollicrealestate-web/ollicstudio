@@ -16,3 +16,5 @@ trimesh==5.1.1
 numpy==2.5.3
 shapely==2.2.0
 pypdfium2==5.14.0
+# QR codes for Buyer page links (pure Python, no other packages)
+segno>=1.6,<2
