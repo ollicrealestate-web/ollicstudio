@@ -752,3 +752,19 @@ tr:last-child td { border-bottom: 0; }
 .buyer-panel .bpu-st.s-available { border-left: 4px solid #2fa35a; } .buyer-panel .bpu-st.s-reserved { border-left: 4px solid #e0a020; } .buyer-panel .bpu-st.s-sold { border-left: 4px solid #8b8f94; }
 .buyer-panel .bpu-pick { display: grid; gap: 8px; }
 .buyer-panel .bpu-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 14px; font-size: 0.92rem; }
+
+/* Buyer page panel: buyers' requests and the page's numbers */
+.bpf-leads { margin-top: 14px; }
+.bpl-new:not(:empty) { margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: #d42127; color: #fff; font-size: 0.78rem; font-weight: 700; }
+.bpl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 8px 0; }
+.bpl-tile { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; }
+.bpl-tile b { font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.bpl-tile span { font-size: 0.82rem; opacity: 0.75; }
+.bpl-tile[data-k=lead] { border-color: #d42127; }
+.bpl-chart { display: grid; gap: 4px; margin-bottom: 8px; max-width: 520px; }
+.bpl-chart svg { width: 100%; height: auto; }
+.bpl-bar { fill: #d42127; opacity: 0.85; }
+.bpl-axis { font-size: 9px; fill: currentColor; opacity: 0.6; }
+.bpl-table tr.is-new td:first-child { box-shadow: inset 3px 0 0 #d42127; }
+.bpl-reach a { display: block; white-space: nowrap; }
+.bpl-message { max-width: 28ch; white-space: pre-wrap; }

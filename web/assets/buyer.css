@@ -99,6 +99,24 @@ button { font: inherit; }
 .bp-rooms li span:last-child { color: var(--muted); }
 .bp-unit-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .bp-unit-acts .bp-btn { display: inline-flex; align-items: center; text-decoration: none; }
+/* booking an inspection */
+.bp-book-btn { width: 100%; margin-top: 8px; }
+.bp-book { max-height: calc(100dvh - 120px); overflow: auto; }
+.bp-book form { display: grid; gap: 10px; margin-top: 10px; }
+.bp-book label { display: grid; gap: 5px; font-weight: 600; font-size: 0.92rem; }
+.bp-book small { font-weight: 400; color: var(--muted); }
+.bp-book input, .bp-book select, .bp-book textarea {
+  font: 500 1rem var(--f); color: var(--ink); background: rgba(255, 255, 255, 0.07); border: 1px solid var(--line); border-radius: 10px;
+  padding: 11px 12px; min-height: 46px; width: 100%;
+}
+.bp-book input:focus-visible, .bp-book select:focus-visible, .bp-book textarea:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.bp-book [aria-invalid=true] { border-color: #ff6b6b; }
+.bp-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.bp-form-msg { margin: 0; min-height: 1.2em; color: #ff8f8f; font-size: 0.92rem; }
+.bp-form-msg:empty { display: none; }
+.bp-thanks h3 { margin: 12px 0 4px; font-size: 1.2rem; }
+.bp-thanks p { margin: 0; color: var(--muted); }
+@media (max-width: 899px) { .bp.sheet-tall .bp-head { visibility: hidden; } }
 /* walking */
 .bp-fade { position: absolute; inset: 0; background: #0b0b0c; opacity: 0; pointer-events: none; transition: opacity 0.22s ease; z-index: 3; }
 .bp-fade.on { opacity: 1; }

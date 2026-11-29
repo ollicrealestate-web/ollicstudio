@@ -148,13 +148,18 @@ w = await where();
 check(w.room === "Bedroom" && w.last.how === "glide" && w.through === 0, "tapping the bedroom on the plan walks there through the doors");
 
 // the pad: turn, walk; the wall stops the walker
+// the page's own clock: how long each button was really held
+await bp.evaluate(() => { window.__held = []; for (const b of document.querySelectorAll(".bp-padb")) { b.addEventListener("pointerdown", () => { window.__t0 = performance.now(); }); b.addEventListener("pointerup", () => window.__held.push((performance.now() - window.__t0) / 1000)); } });
 const yaw0 = await bp.evaluate(() => window.__buyer.viewer.look.yaw);
 const hold = async (sel, ms) => { const b = await bp.locator(sel).boundingBox(); await bp.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await bp.mouse.down(); await bp.waitForTimeout(ms); await bp.mouse.up(); };
 await hold(".bp-padb.left", 1500);
 const yaw1 = await bp.evaluate(() => window.__buyer.viewer.look.yaw);
 await hold(".bp-padb.right", 1500);
 const yaw2 = await bp.evaluate(() => window.__buyer.viewer.look.yaw);
-check(yaw1 - yaw0 > 0.3 && yaw2 < yaw1 - 0.3, `◀ turns left and ▶ right (${(yaw1 - yaw0).toFixed(2)}, ${(yaw2 - yaw1).toFixed(2)} rad)`);
+const held = await bp.evaluate(() => window.__held);
+// 1.6 rad a second for as long as it was held, however few frames this slow test phone draws
+check(Math.abs(yaw1 - yaw0 - 1.6 * held[0]) < 0.25 && Math.abs(yaw2 - yaw1 + 1.6 * held[1]) < 0.25,
+  `◀ turns left and ▶ right by the time held (${(yaw1 - yaw0).toFixed(2)} rad in ${held[0].toFixed(2)} s, ${(yaw2 - yaw1).toFixed(2)} rad in ${held[1].toFixed(2)} s)`);
 const p0 = await bp.evaluate(() => window.__buyer.viewer.engine().camera.position.toArray());
 await hold(".bp-padb.up", 8000);   // long enough to reach a wall
 const after = await bp.evaluate(() => { const B = window.__buyer, c = B.viewer.engine().camera.position; return { p: c.toArray(), room: B.walk.roomAt(c.x, B.viewer.look.feet + 0.1, c.z)?.label || null }; });

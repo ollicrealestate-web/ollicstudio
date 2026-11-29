@@ -516,9 +516,9 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
   renderer.domElement.addEventListener("keydown", e => {
     if (mode !== "walk") return;
     const k = e.key.toLowerCase();
-    if (MOVE_KEYS.includes(k)) { keys.add(k); e.preventDefault(); }
+    if (MOVE_KEYS.includes(k)) { if (!keys.has(k)) stepWalk(performance.now()); keys.add(k); e.preventDefault(); }
   });
-  renderer.domElement.addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
+  renderer.domElement.addEventListener("keyup", e => { if (mode === "walk") stepWalk(performance.now()); keys.delete(e.key.toLowerCase()); });
   renderer.domElement.addEventListener("blur", () => keys.clear());
 
   function forward() { return new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)); }
@@ -669,7 +669,16 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
     ray.far = Infinity;
     return false;
   }
-  function stepWalk(dt, now) {
+  // walking goes by the time a button or key is held, not by frames: a slow phone that draws a frame a second still
+  // walks and turns the right amount (the time is settled when the button is let go, and walked in short steps, each
+  // checked against the walls)
+  let walkAt = performance.now();
+  function stepWalk(now) {
+    let left = Math.min(3, Math.max(0, (now - walkAt) / 1000));
+    walkAt = now;
+    while (left > 1e-4) { const dt = Math.min(0.1, left); left -= dt; walkStep(dt, now); }
+  }
+  function walkStep(dt, now) {
     let f = hold.fwd, t = hold.turn, side = 0, up = hold.up;
     if (keys.has("w") || keys.has("arrowup")) f += 1;
     if (keys.has("s") || keys.has("arrowdown")) f -= 1;
@@ -988,10 +997,10 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
   // When the view stops, it is drawn once more with ambient occlusion.
   function tick() {
     frame = requestAnimationFrame(tick);
-    const now = performance.now(), dt = Math.min(0.2, (now - last) / 1000); last = now;   // slow phones still walk at the right speed (each step is still checked against the walls)
+    const now = performance.now(); last = now;
     if (owner) return;   // the animation draws its own frames
     stepFly(now);
-    if (mode === "walk") stepWalk(dt, now); else controls.update();
+    if (mode === "walk") stepWalk(now); else controls.update();
     if (dirty) {
       dirty = false; stillTimer = now; taa.accumulateIndex = -1;
       if (labels.children.length) placeLabels();
@@ -1408,7 +1417,7 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
     goTo,
     get room() { return room; },
     get mode() { return mode; },
-    hold(fwd, turn, up = 0) { hold.fwd = fwd; hold.turn = turn; hold.up = up; redraw(); },
+    hold(fwd, turn, up = 0) { if (mode === "walk") stepWalk(performance.now()); else walkAt = performance.now(); hold.fwd = fwd; hold.turn = turn; hold.up = up; redraw(); },
     /** Walking: stands at a spot (feet on the floor at feetY), looking along yawRad (0 = towards -z) and pitchRad. */
     standAt(x, feetY, z, yawRad, pitchRad = -0.05) {
       if (mode !== "walk") { enterWalk(); apply(); }

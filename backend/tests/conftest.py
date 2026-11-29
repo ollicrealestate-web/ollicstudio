@@ -52,6 +52,8 @@ class FakeRepo:
         self.model_cameras: dict[str, dict] = {}
         self.buyer_pages: dict[str, dict] = {}
         self.model_units: dict[str, dict] = {}
+        self.buyer_leads: list[dict] = []
+        self.buyer_stats: dict[tuple, int] = {}
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
@@ -146,6 +148,54 @@ class FakeRepo:
                 return {"slug": p["slug"], "settings": copy.deepcopy(p["settings"]), "scene": copy.deepcopy(p["scene"]), "glb_path": p["glb_path"],
                         "published_at": p["published_at"], "units": units}
         return None
+
+    # as buyer_lead_submit(), buyer_page_event() and the owner-only policies
+    def _published(self, slug):
+        return next((p for p in self.buyer_pages.values() if p["slug"] == slug and p.get("published") and p.get("glb_path")), None)
+
+    def submit_buyer_lead(self, slug, lead):
+        import datetime as _dt
+        p = self._published(slug)
+        if not p:
+            return {"ok": False, "error": "gone"}
+        now = _dt.datetime.now(_dt.timezone.utc)
+        recent = [x for x in self.buyer_leads if x["page_id"] == p["id"] and x["ip_hash"] == lead.get("ip_hash")
+                  and now - _dt.datetime.fromisoformat(x["created_at"]) < _dt.timedelta(minutes=10)]
+        if len(recent) >= 3:
+            return {"ok": False, "error": "rate"}
+        unit = next((u for u in (self.model_units.get(p["model_id"]) or {}).get("units", []) if u["id"] == lead.get("unit_id")), None)
+        self.buyer_leads.append({"id": str(uuid.uuid4()), "page_id": p["id"], "owner_id": p["owner_id"], "kind": lead["kind"], "name": lead["name"],
+                                 "phone": lead.get("phone"), "email": lead.get("email"), "message": lead.get("message"),
+                                 "unit_id": unit["id"] if unit else None, "unit_name": unit["name"] if unit else None, "visit_date": lead.get("visit_date"),
+                                 "status": "new", "ip_hash": lead.get("ip_hash"), "created_at": now.isoformat()})
+        k = (p["id"], now.date().isoformat(), "lead"); self.buyer_stats[k] = self.buyer_stats.get(k, 0) + 1
+        return {"ok": True}
+
+    def buyer_page_event(self, slug, kind):
+        import datetime as _dt
+        p = self._published(slug)
+        if not p or kind not in ("view", "enter", "whatsapp", "call", "email", "unit"):
+            return False
+        k = (p["id"], _dt.date.today().isoformat(), kind); self.buyer_stats[k] = self.buyer_stats.get(k, 0) + 1
+        return True
+
+    _LEAD_FIELDS = ("id", "kind", "name", "phone", "email", "message", "unit_id", "unit_name", "visit_date", "status", "created_at")
+
+    def list_buyer_leads(self, user, page_id):
+        rows = [x for x in self.buyer_leads if x["page_id"] == page_id and x["owner_id"] == user.id]
+        return [{k: x[k] for k in self._LEAD_FIELDS} for x in sorted(rows, key=lambda x: x["created_at"], reverse=True)]
+
+    def update_buyer_lead(self, user, page_id, lead_id, status):
+        for x in self.buyer_leads:
+            if x["id"] == lead_id and x["page_id"] == page_id and x["owner_id"] == user.id:
+                x["status"] = status
+                return {k: x[k] for k in self._LEAD_FIELDS}
+        return None
+
+    def buyer_page_stats(self, user, page_id, since):
+        if not any(p["id"] == page_id and p["owner_id"] == user.id for p in self.buyer_pages.values()):
+            return []
+        return [{"day": d, "kind": k, "n": n} for (pid, d, k), n in sorted(self.buyer_stats.items()) if pid == page_id and d >= since]
 
     def get_model_units(self, user, model_id):
         r = self.model_units.get(model_id)

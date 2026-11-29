@@ -131,3 +131,82 @@ def test_bad_units_are_refused(client, repo, storage, alice):
     pid, mid = _model(client, repo, storage, alice)
     for bad in ([{**UNITS[0], "status": "let"}], [{**UNITS[0], "bedrooms": -1}], [{**UNITS[0], "owner": "x"}], [UNITS[0], UNITS[0]], [{**UNITS[0], "id": "a b"}]):
         assert client.put(f"/api/models/{mid}/units", json={"units": bad}, headers=alice["headers"]).status_code == 422, bad
+
+
+# ---------------------------------------------------------------- phase 4: leads and numbers
+def _published(client, repo, storage, user, units=True):
+    pid, mid = _model(client, repo, storage, user)
+    if units:
+        client.put(f"/api/models/{mid}/units", json={"units": [{"id": "u-flat-1a", "name": "Flat 1A", "floor": "Level 1", "bedrooms": 2, "area": 40, "status": "available", "spaces": []}]},
+                   headers=user["headers"])
+    slug = client.post(f"/api/models/{mid}/buyer-page", json={"settings": SETTINGS, "scene": SCENE}, headers=user["headers"]).json()["page"]["slug"]
+    return mid, slug
+
+
+LEAD = {"name": "Ada Obi", "phone": "0803 123 4567", "message": "Can I come on Saturday?", "unit_id": "u-flat-1a", "elapsed_ms": 9000}
+
+
+def test_a_buyer_asks_to_inspect_and_only_the_owner_sees_it(client, repo, storage, alice, bob):
+    import datetime as dt
+    from app.routes import buyer as B
+    B._LEADS.hits.clear()
+    mid, slug = _published(client, repo, storage, alice)
+    day = (dt.date.today() + dt.timedelta(days=3)).isoformat()
+    r = client.post(f"/api/public/buyer/{slug}/lead", json={**LEAD, "visit_date": day})      # no sign-in
+    assert r.status_code == 200 and r.json() == {"ok": True}, r.text
+    leads = client.get(f"/api/models/{mid}/buyer-page/leads", headers=alice["headers"]).json()["leads"]
+    assert len(leads) == 1 and leads[0]["name"] == "Ada Obi" and leads[0]["unit_name"] == "Flat 1A" and leads[0]["visit_date"] == day and leads[0]["status"] == "new"
+    assert "ip_hash" not in leads[0] and "owner_id" not in leads[0]
+    # nobody else: not another user, not anyone without signing in, not the public page
+    assert client.get(f"/api/models/{mid}/buyer-page/leads", headers=bob["headers"]).status_code == 404
+    assert client.get(f"/api/models/{mid}/buyer-page/leads").status_code == 401
+    assert "Ada" not in client.get(f"/api/public/buyer/{slug}").text
+    assert client.patch(f"/api/models/{mid}/buyer-page/leads/{leads[0]['id']}", json={"status": "contacted"}, headers=bob["headers"]).status_code == 404
+    # the owner marks it, and downloads the requests as a spreadsheet file
+    r = client.patch(f"/api/models/{mid}/buyer-page/leads/{leads[0]['id']}", json={"status": "contacted"}, headers=alice["headers"])
+    assert r.status_code == 200 and r.json()["lead"]["status"] == "contacted"
+    assert client.patch(f"/api/models/{mid}/buyer-page/leads/{leads[0]['id']}", json={"status": "deleted"}, headers=alice["headers"]).status_code == 422
+    csv_ = client.get(f"/api/models/{mid}/buyer-page/leads.csv", headers=alice["headers"])
+    assert csv_.status_code == 200 and "text/csv" in csv_.headers["content-type"] and "Ada Obi" in csv_.text and "Flat 1A" in csv_.text
+    assert "attachment" in csv_.headers["content-disposition"]
+
+
+def test_lead_checks_and_spam(client, repo, storage, alice):
+    from app.routes import buyer as B
+    B._LEADS.hits.clear()
+    mid, slug = _published(client, repo, storage, alice)
+    url = f"/api/public/buyer/{slug}/lead"
+    # a way to reply is needed; bad numbers and emails are refused with a plain message
+    assert client.post(url, json={**LEAD, "phone": None}).status_code == 422
+    assert client.post(url, json={**LEAD, "phone": "call me"}).status_code == 422
+    assert client.post(url, json={**LEAD, "phone": None, "email": "ada@"}).status_code == 422
+    assert client.post(url, json={**LEAD, "name": "   "}).status_code == 422
+    assert client.post(url, json={**LEAD, "admin": True}).status_code == 422                     # nothing else is accepted
+    assert client.post(url, json={**LEAD, "visit_date": "2001-01-01"}).status_code == 422
+    # robots: the hidden field filled, or the form sent in under 2 seconds: told "ok", nothing kept
+    assert client.post(url, json={**LEAD, "website": "http://spam.example"}).json() == {"ok": True}
+    assert client.post(url, json={**LEAD, "elapsed_ms": 400}).json() == {"ok": True}
+    assert repo.buyer_leads == []
+    # one visitor: 3 kept, then the database says wait; the server's own limit stops a flood before the database
+    codes = [client.post(url, json=LEAD).status_code for _ in range(6)]
+    assert codes[:3] == [200, 200, 200] and codes[3] == 429 and len(repo.buyer_leads) == 3
+    other = client.post(url, json=LEAD, headers={"x-forwarded-for": "203.0.113.9"})
+    assert other.status_code == 200 and len(repo.buyer_leads) == 4                               # another visitor is not held up
+    # a page taken down takes no more requests
+    client.delete(f"/api/models/{mid}/buyer-page", headers=alice["headers"])
+    assert client.post(url, json=LEAD, headers={"x-forwarded-for": "203.0.113.10"}).status_code == 404
+    assert client.post("/api/public/buyer/not-a-page-at-all/lead", json=LEAD, headers={"x-forwarded-for": "203.0.113.11"}).status_code == 404
+
+
+def test_the_pages_numbers(client, repo, storage, alice, bob):
+    from app.routes import buyer as B
+    B._LEADS.hits.clear(); B._EVENTS.hits.clear()
+    mid, slug = _published(client, repo, storage, alice)
+    for k in ["view", "view", "view", "enter", "whatsapp"]:
+        assert client.post(f"/api/public/buyer/{slug}/event", json={"kind": k}).status_code == 204
+    assert client.post(f"/api/public/buyer/{slug}/event", json={"kind": "hack"}).status_code == 422
+    client.post(f"/api/public/buyer/{slug}/lead", json=LEAD)
+    n = client.get(f"/api/models/{mid}/buyer-page/numbers?days=7", headers=alice["headers"]).json()
+    assert n["totals"]["view"] == 3 and n["totals"]["enter"] == 1 and n["totals"]["whatsapp"] == 1 and n["totals"]["lead"] == 1 and len(n["days"]) == 7
+    assert n["days"][-1]["view"] == 3
+    assert client.get(f"/api/models/{mid}/buyer-page/numbers", headers=bob["headers"]).status_code == 404

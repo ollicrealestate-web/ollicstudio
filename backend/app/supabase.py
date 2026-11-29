@@ -91,6 +91,11 @@ class Repository(Protocol):
     def public_buyer_page(self, slug: str) -> dict | None: ...
     def get_model_units(self, user: CurrentUser, model_id: str) -> dict | None: ...
     def put_model_units(self, user: CurrentUser, model_id: str, units: list) -> dict: ...
+    def submit_buyer_lead(self, slug: str, lead: dict) -> dict: ...
+    def buyer_page_event(self, slug: str, kind: str) -> bool: ...
+    def list_buyer_leads(self, user: CurrentUser, page_id: str) -> list[dict]: ...
+    def update_buyer_lead(self, user: CurrentUser, page_id: str, lead_id: str, status: str) -> dict | None: ...
+    def buyer_page_stats(self, user: CurrentUser, page_id: str, since: str) -> list[dict]: ...
 
 
 class FileStorage(Protocol):
@@ -207,6 +212,39 @@ class SupabaseRepository:
         rows = self._call("POST", "/model_units", user, params={"on_conflict": "model_id"}, json={"model_id": model_id, "owner_id": user.id, "units": units},
                           prefer="resolution=merge-duplicates,return=representation")
         return rows[0]
+
+    def _anon_rpc(self, name, body):
+        headers = {"apikey": self._s.supabase_anon_key, "Authorization": f"Bearer {self._s.supabase_anon_key}"}
+        try:
+            res = self._http.post(f"/rpc/{name}", json=body, headers=headers)
+        except httpx.HTTPError as exc:
+            raise BackendUnavailable(f"Supabase could not be reached: {exc.__class__.__name__}") from exc
+        if res.status_code >= 400:
+            raise BackendUnavailable(f"Supabase returned {res.status_code} for {name}")
+        return res.json() if res.content else None
+
+    def submit_buyer_lead(self, slug, lead):
+        """A buyer's request from a published page: through the database's own function (it checks the page, the unit
+        and how often this visitor and this page have sent). Returns {"ok": true} or {"ok": false, "error": gone|rate}."""
+        return self._anon_rpc("buyer_lead_submit", {"p_slug": slug, "p_kind": lead["kind"], "p_name": lead["name"], "p_phone": lead.get("phone"),
+                                                    "p_email": lead.get("email"), "p_message": lead.get("message"), "p_unit_id": lead.get("unit_id"),
+                                                    "p_visit_date": lead.get("visit_date"), "p_ip_hash": lead.get("ip_hash")}) or {"ok": False, "error": "gone"}
+
+    def buyer_page_event(self, slug, kind):
+        return bool(self._anon_rpc("buyer_page_event", {"p_slug": slug, "p_kind": kind}))
+
+    def list_buyer_leads(self, user, page_id):
+        return self._call("GET", "/buyer_leads", user, params={"select": "id,kind,name,phone,email,message,unit_id,unit_name,visit_date,status,created_at",
+                                                              "page_id": _eq(page_id), "owner_id": _eq(user.id), "order": "created_at.desc", "limit": "1000"})
+
+    def update_buyer_lead(self, user, page_id, lead_id, status):
+        rows = self._call("PATCH", "/buyer_leads", user, params={"id": _eq(lead_id), "page_id": _eq(page_id), "owner_id": _eq(user.id),
+                                                                "select": "id,kind,name,phone,email,message,unit_id,unit_name,visit_date,status,created_at"},
+                          json={"status": status}, prefer="return=representation")
+        return rows[0] if rows else None
+
+    def buyer_page_stats(self, user, page_id, since):
+        return self._call("GET", "/buyer_page_stats", user, params={"select": "day,kind,n", "page_id": _eq(page_id), "day": f"gte.{since}", "order": "day.asc"})
 
     def public_buyer_page(self, slug):
         """A published page's content, read by anyone (no sign-in): through the database's own public function, which

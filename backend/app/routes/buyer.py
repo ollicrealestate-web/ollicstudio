@@ -8,12 +8,17 @@ prompts or source files)."""
 
 from __future__ import annotations
 
+import csv
+import hashlib
+import io
 import logging
 import re
+import threading
 import secrets
 import time
 import uuid
-from datetime import datetime, timezone
+from collections import deque
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -270,3 +275,187 @@ def page_html(slug: str, request: Request):
     if not web or not os.path.isfile(os.path.join(web, "buyer.html")):
         raise HTTPException(404, "Not found")
     return FileResponse(os.path.join(web, "buyer.html"), media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+# ---------------------------------------------------------------- leads: a buyer asks to inspect (or asks a question)
+LEAD_STATUSES = ("new", "contacted", "visited", "closed")
+EVENTS = ("view", "enter", "whatsapp", "call", "email", "unit")
+MIN_FILL_MS = 2000                 # a person takes longer than this to fill the form; a script does not
+
+
+class LeadIn(_Strict):
+    kind: Literal["inspection", "question"] = "inspection"
+    name: str = Field(..., min_length=2, max_length=80)
+    phone: str | None = Field(None, max_length=24)
+    email: str | None = Field(None, max_length=254)
+    message: str | None = Field(None, max_length=1000)
+    unit_id: str | None = Field(None, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+    visit_date: date | None = None
+    website: str | None = Field(None, max_length=200)     # left empty by people (hidden from them); filled by robots
+    elapsed_ms: int = Field(0, ge=0, le=86_400_000)
+
+    @field_validator("name", "message")
+    @classmethod
+    def _plain(cls, v):
+        if v is None:
+            return v
+        v = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", v).strip()
+        if re.search(r"https?://|www\.", v or "", re.I) and len(re.findall(r"https?://|www\.", v, re.I)) > 1:
+            raise ValueError("Please leave out web links.")
+        return v or None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v):
+        if not v or len(v) < 2:
+            raise ValueError("Please write your name.")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        v = (v or "").strip() or None
+        if v and not _PHONE.match(v):
+            raise ValueError("Please write a phone number with digits only (and + for the country).")
+        return v
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        v = (v or "").strip() or None
+        if v and not _EMAIL.match(v):
+            raise ValueError("Please check the email address.")
+        return v
+
+
+class EventIn(_Strict):
+    kind: Literal["view", "enter", "whatsapp", "call", "email", "unit"]
+
+
+class LeadStatusIn(_Strict):
+    status: Literal["new", "contacted", "visited", "closed"]
+
+
+class _Limiter:
+    """How often one visitor may do something (kept in this server's memory; the database keeps its own count too)."""
+
+    def __init__(self, n: int, seconds: float):
+        self.n, self.s, self.hits, self.lock = n, seconds, {}, threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            q = self.hits.setdefault(key, deque())
+            while q and now - q[0] > self.s:
+                q.popleft()
+            if len(q) >= self.n:
+                return False
+            q.append(now)
+            if len(self.hits) > 50_000:            # forget the oldest visitors rather than grow without end
+                for k in list(self.hits)[:10_000]:
+                    self.hits.pop(k, None)
+            return True
+
+
+_LEADS = _Limiter(5, 600)          # one visitor: 5 requests in 10 minutes, all pages
+_EVENTS = _Limiter(120, 60)        # one visitor: 120 counted taps a minute
+_SALT = secrets.token_hex(16)
+
+
+def _visitor(request: Request) -> str:
+    """A visitor as a hash of their address (never the address itself)."""
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    ip = fwd or (request.client.host if request.client else "") or "unknown"
+    salt = request.app.state.settings.supabase_jwt_secret or _SALT
+    return hashlib.sha256(f"{salt}|{ip}".encode()).hexdigest()[:40]
+
+
+@public_router.post("/api/public/buyer/{slug}/lead")
+def submit_lead(slug: str, body: LeadIn, request: Request):
+    """A buyer's request from the page. Kept for the page's owner only; nothing of it is shown on the page."""
+    if not SLUG.match(slug):
+        raise HTTPException(404, "This page is not available.")
+    if not (body.phone or body.email):
+        raise HTTPException(422, "Please give a phone number or an email address, so we can reply.")
+    if body.website or body.elapsed_ms < MIN_FILL_MS:
+        log.info("a Buyer page request was left out as automated (%s)", "hidden field" if body.website else f"{body.elapsed_ms} ms")
+        return {"ok": True}       # the sender is not told, so a robot does not learn what gave it away
+    who = _visitor(request)
+    if not _LEADS.allow(who):
+        raise HTTPException(429, "Too many requests from here. Please try again in a few minutes, or use WhatsApp.")
+    if body.visit_date and not (date.today() - timedelta(days=1) <= body.visit_date <= date.today() + timedelta(days=365)):
+        raise HTTPException(422, "Please choose a day from today on.")
+    lead = body.model_dump(exclude={"website", "elapsed_ms"})
+    lead["visit_date"] = body.visit_date.isoformat() if body.visit_date else None
+    lead["ip_hash"] = who
+    res = request.app.state.repo.submit_buyer_lead(slug, lead)
+    if not res.get("ok"):
+        if res.get("error") == "rate":
+            raise HTTPException(429, "Too many requests from here. Please try again in a few minutes, or use WhatsApp.")
+        raise HTTPException(404, "This page is no longer available.")
+    return {"ok": True}
+
+
+@public_router.post("/api/public/buyer/{slug}/event", status_code=204)
+def page_event(slug: str, body: EventIn, request: Request):
+    """One more of something on the page (opened, walked in, WhatsApp, a call...): the owner's numbers. Nothing else is kept."""
+    if SLUG.match(slug) and _EVENTS.allow(_visitor(request)):
+        try:
+            request.app.state.repo.buyer_page_event(slug, body.kind)
+        except BackendUnavailable:
+            log.warning("a Buyer page event could not be counted")
+    return Response(status_code=204)
+
+
+def _own_page(request: Request, user: CurrentUser, model_id: uuid.UUID) -> dict:
+    _own_model(request, user, model_id)
+    page = _repo(request).get_buyer_page(user, str(model_id))
+    if not page:
+        raise HTTPException(404, "This model has no Buyer page.")
+    return page
+
+
+@router.get("/models/{model_id}/buyer-page/leads")
+def list_leads(model_id: uuid.UUID, request: Request, user: CurrentUser = Depends(get_current_user)):
+    page = _own_page(request, user, model_id)
+    return {"leads": _repo(request).list_buyer_leads(user, page["id"])}
+
+
+@router.patch("/models/{model_id}/buyer-page/leads/{lead_id}")
+def set_lead_status(model_id: uuid.UUID, lead_id: uuid.UUID, body: LeadStatusIn, request: Request, user: CurrentUser = Depends(get_current_user)):
+    page = _own_page(request, user, model_id)
+    lead = _repo(request).update_buyer_lead(user, page["id"], str(lead_id), body.status)
+    if not lead:
+        raise HTTPException(404, "This request was not found.")
+    return {"lead": lead}
+
+
+@router.get("/models/{model_id}/buyer-page/leads.csv")
+def leads_csv(model_id: uuid.UUID, request: Request, user: CurrentUser = Depends(get_current_user)):
+    """The requests as a spreadsheet file (opens in Excel or Google Sheets)."""
+    page = _own_page(request, user, model_id)
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Received", "Name", "Phone", "Email", "Unit", "Day to visit", "Message", "Type", "Status"])
+    for x in _repo(request).list_buyer_leads(user, page["id"]):
+        cells = [x.get("created_at", "")[:16].replace("T", " "), x.get("name"), x.get("phone"), x.get("email"), x.get("unit_name"), x.get("visit_date"),
+                 x.get("message"), x.get("kind"), x.get("status")]
+        # a cell starting with = + - @ would run as a formula in a spreadsheet: written as text
+        w.writerow([("'" + c) if isinstance(c, str) and c[:1] in "=+-@" else (c or "") for c in cells])
+    name = re.sub(r"[^A-Za-z0-9-]+", "-", (page.get("settings") or {}).get("name") or "buyer-page").strip("-")[:60] or "buyer-page"
+    return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}-requests.csv"', "Cache-Control": "no-store"})
+
+
+@router.get("/models/{model_id}/buyer-page/numbers")
+def numbers(model_id: uuid.UUID, request: Request, days: int = Query(30, ge=1, le=365), user: CurrentUser = Depends(get_current_user)):
+    """How the page is doing: per day for the last days, and the totals."""
+    page = _own_page(request, user, model_id)
+    since = date.today() - timedelta(days=days - 1)
+    rows = _repo(request).buyer_page_stats(user, page["id"], since.isoformat())
+    per = {(since + timedelta(days=i)).isoformat(): {k: 0 for k in (*EVENTS, "lead")} for i in range(days)}
+    for r in rows:
+        if r["day"] in per and r["kind"] in per[r["day"]]:
+            per[r["day"]][r["kind"]] += int(r["n"])
+    totals = {k: sum(d[k] for d in per.values()) for k in (*EVENTS, "lead")}
+    return {"days": [{"day": d, **v} for d, v in per.items()], "totals": totals}

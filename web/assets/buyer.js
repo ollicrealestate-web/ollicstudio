@@ -43,18 +43,20 @@ function fillPage(s) {
   const wa = waNumber(c.whatsapp);
   if (wa) {
     const text = `Hello ${s.brand?.name || ""}, I'm interested in ${s.name}${s.city ? ` in ${s.city}` : ""}. Please send me details.`.replace(/\s+/g, " ");
-    list.push(el("a", { class: "wa", href: `https://wa.me/${wa}?text=${encodeURIComponent(text)}`, target: "_blank", rel: "noopener" }, el("span", {}, "WhatsApp us", el("small", {}, c.whatsapp))));
+    list.push(el("a", { class: "wa", "data-ev": "whatsapp", href: `https://wa.me/${wa}?text=${encodeURIComponent(text)}`, target: "_blank", rel: "noopener" }, el("span", {}, "WhatsApp us", el("small", {}, c.whatsapp))));
   }
-  if (c.phone) list.push(el("a", { href: `tel:${c.phone.replace(/[^\d+]/g, "")}` }, el("span", {}, "Call", el("small", {}, c.phone))));
-  if (c.email) list.push(el("a", { href: `mailto:${c.email}?subject=${encodeURIComponent(s.name)}` }, el("span", {}, "Email", el("small", {}, c.email))));
+  if (c.phone) list.push(el("a", { "data-ev": "call", href: `tel:${c.phone.replace(/[^\d+]/g, "")}` }, el("span", {}, "Call", el("small", {}, c.phone))));
+  if (c.email) list.push(el("a", { "data-ev": "email", href: `mailto:${c.email}?subject=${encodeURIComponent(s.name)}` }, el("span", {}, "Email", el("small", {}, c.email))));
   $("#bpContactList").replaceChildren(...list);
-  $("#bpContactBtn").hidden = !list.length;
+  $("#bpContactBtn").hidden = false;     // booking an inspection is always there
 }
 
 function sheet(id, open) {
   if (open) document.querySelectorAll(".bp-sheet:not([hidden])").forEach(p => { if (p.id !== id) sheet(p.id, false); });   // one at a time
   const p = document.getElementById(id), btn = document.querySelector(`[aria-controls="${id}"]`);
   p.hidden = !open; btn?.setAttribute("aria-expanded", String(open));
+  // a tall sheet on a phone: the page's title steps aside rather than show half-covered behind it
+  $("#bp").classList.toggle("sheet-tall", [...document.querySelectorAll(".bp-sheet:not([hidden])")].some(x => ["bpBook", "bpUnit", "bpRooms"].includes(x.id)));
 }
 $("#bpContactBtn").onclick = () => sheet("bpContact", $("#bpContact").hidden);
 $("#bpRoomsBtn").onclick = () => { const open = $("#bpRooms").hidden; sheet("bpRooms", open); if (open) drawRoomList(); };
@@ -107,6 +109,7 @@ async function enterBuilding() {
   $("#bp").classList.add("walking");
   $("#bpEnterBtn").hidden = true; $("#bpFloorsBtn").hidden = true; $("#bpRoomsBtn").hidden = false; $("#bpOutBtn").hidden = false;
   $("#bpWalk").hidden = false; $("#bpHint").hidden = true;
+  count("enter");
   await w.enter();
   if (v.mode === "walk") { $("#bpHint").textContent = "Drag to look round · tap a room on the plan"; $("#bpHint").hidden = false; setTimeout(() => { $("#bpHint").hidden = true; }, 5000); }
 }
@@ -130,6 +133,62 @@ for (const b of document.querySelectorAll(".bp-padb")) {
   b.addEventListener("contextmenu", ev => ev.preventDefault());
 }
 
+// ---------------------------------------------------------------- counting (the owner's numbers: nothing about the buyer)
+const counted = new Set();
+function count(kind, once = false) {
+  if (!state.data || (once && counted.has(kind))) return;
+  counted.add(kind);
+  try { fetch(`${api}/api/public/buyer/${encodeURIComponent(slug)}/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind }), keepalive: true }).catch(() => {}); }
+  catch { /* counting never gets in the way */ }
+}
+document.addEventListener("click", e => { const a = e.target.closest("a[data-ev]"); if (a) count(a.dataset.ev); });
+
+// ---------------------------------------------------------------- booking an inspection
+const PHONE = /^\+?[0-9 ()-]{7,20}$/, EMAIL = /^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,24}$/;
+let bookOpened = 0;
+function openBook(unitId = "") {
+  const units = state.data?.units || [];
+  $("#bpbUnitRow").hidden = !units.length;
+  $("#bpbUnit").replaceChildren(el("option", { value: "" }, "Any unit"), ...units.filter(u => u.status !== "sold").map(u => el("option", { value: u.id }, u.name)));
+  $("#bpbUnit").value = units.some(u => u.id === unitId) ? unitId : "";
+  const today = new Date(Date.now() + 3600000).toISOString().slice(0, 10);     // Lagos
+  $("#bpbDate").min = today;
+  $("#bpbOut").textContent = ""; $("#bpBookForm").hidden = false; $("#bpbThanks").hidden = true;
+  bookOpened = performance.now();
+  sheet("bpBook", true);
+  setTimeout(() => $("#bpbName").focus({ preventScroll: true }), 50);
+}
+$("#bpBookBtn").onclick = () => openBook();
+$("#bpBookForm").addEventListener("input", e => { if (e.target.getAttribute("aria-invalid")) { e.target.removeAttribute("aria-invalid"); $("#bpbOut").textContent = ""; } });
+$("#bpUnitBook").onclick = () => openBook(state.unit || "");
+$("#bpBookForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const f = $("#bpBookForm"), out = $("#bpbOut"), val = id => $(id).value.trim();
+  for (const x of f.querySelectorAll("[aria-invalid]")) x.removeAttribute("aria-invalid");
+  const bad = (id, msg) => { $(id).setAttribute("aria-invalid", "true"); $(id).focus(); out.textContent = msg; };
+  const name = val("#bpbName"), phone = val("#bpbPhone"), email = val("#bpbEmail");
+  if (name.length < 2) return bad("#bpbName", "Please write your name.");
+  if (!phone && !email) return bad("#bpbPhone", "Please give a phone number or an email address, so we can reply.");
+  if (phone && !PHONE.test(phone)) return bad("#bpbPhone", "Please write the phone number with digits only (and + for the country).");
+  if (email && !EMAIL.test(email)) return bad("#bpbEmail", "Please check the email address.");
+  const body = { kind: "inspection", name, phone: phone || null, email: email || null, message: val("#bpbMsg") || null, unit_id: $("#bpbUnit").value || null,
+    visit_date: $("#bpbDate").value || null, website: $("#bpbWebsite").value || null, elapsed_ms: Math.round(performance.now() - bookOpened) };
+  $("#bpbSend").disabled = true; out.textContent = "";
+  try {
+    const r = await fetch(`${api}/api/public/buyer/${encodeURIComponent(slug)}/lead`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) {
+      const s = state.data.settings || {}, when = body.visit_date ? new Date(body.visit_date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) : null;
+      $("#bpbThanksText").textContent = `${s.brand?.name || "We"} will ${phone ? "call you" : "write to you"} shortly${when ? ` to fix the time on ${when}` : " to fix a time"}.`;
+      $("#bpBookForm").hidden = true; $("#bpbThanks").hidden = false; f.reset();
+      return;
+    }
+    const d = await r.json().catch(() => ({}));
+    const detail = typeof d.detail === "string" ? d.detail : Array.isArray(d.detail) ? String(d.detail[0]?.msg || "").replace(/^Value error, /, "") : "";
+    out.textContent = detail || "It could not be sent just now. Please try again, or use WhatsApp.";
+  } catch { out.textContent = "It could not be sent: check your connection and try again, or use WhatsApp."; }
+  finally { $("#bpbSend").disabled = false; }
+});
+
 /** The words a buyer sends about one unit (WhatsApp). */
 export function unitMessage(s, u) {
   const facts = [u.bedrooms ? `${u.bedrooms} bedroom${u.bedrooms === 1 ? "" : "s"}` : null, u.area ? `${Math.round(u.area)} m²` : null].filter(Boolean).join(", ");
@@ -146,8 +205,11 @@ function openUnit(u) {
   const wa = waNumber(s.contact?.whatsapp);
   $("#bpUnitAsk").hidden = !wa;
   if (wa) $("#bpUnitAsk").href = `https://wa.me/${wa}?text=${encodeURIComponent(unitMessage(s, u))}`;
+  $("#bpUnitAsk").setAttribute("data-ev", "whatsapp");
+  $("#bpUnitBook").hidden = u.status === "sold";
   state.unit = u.id;
   sheet("bpUnit", true);
+  count("unit");
 }
 function stopTurning() { const v = state.viewer; if (v?.turning) { v.autoTurn(false); $("#bpHint").hidden = true; } }
 
@@ -232,5 +294,6 @@ async function start() {
   $("#bpLoading").hidden = true; $("#bpBar").hidden = false; $("#bpHint").hidden = false;
   setTimeout(() => { $("#bpHint").hidden = true; }, 6000);
   state.ready = true;
+  count("view", true);
 }
 start().catch(err => { state.error = String(err?.message || err); $("#bpLoadMsg").textContent = "The building could not be shown on this device."; console.error(err); });

@@ -44,6 +44,10 @@ export const api = {
   getUnits: modelId => request("GET", `/models/${modelId}/units`),
   putUnits: (modelId, units) => request("PUT", `/models/${modelId}/units`, { units }),
   buyerPageQr: (modelId, origin) => requestText(`/models/${modelId}/buyer-page/qr.svg?origin=${encodeURIComponent(origin)}`),
+  buyerLeads: modelId => request("GET", `/models/${modelId}/buyer-page/leads`),
+  setLeadStatus: (modelId, leadId, status) => request("PATCH", `/models/${modelId}/buyer-page/leads/${leadId}`, { status }),
+  buyerLeadsCsv: modelId => requestText(`/models/${modelId}/buyer-page/leads.csv`),
+  buyerNumbers: (modelId, days = 30) => request("GET", `/models/${modelId}/buyer-page/numbers?days=${days}`),
   // realistic materials: what each part of a model shows (what the user changed), favourites and recently used
   getModelMaterials: modelId => request("GET", `/models/${modelId}/materials`),
   putModelMaterials: (modelId, assignments) => request("PUT", `/models/${modelId}/materials`, { assignments }),

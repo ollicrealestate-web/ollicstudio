@@ -44,6 +44,7 @@
     <ul class="bp-rooms" id="bpUnitRooms"></ul>
     <div class="bp-unit-acts">
       <a class="bp-btn primary" id="bpUnitAsk" target="_blank" rel="noopener">Ask about this unit</a>
+      <button type="button" class="bp-btn" id="bpUnitBook">Book an inspection</button>
     </div>
   </section>
 
@@ -65,6 +66,26 @@
   <section class="bp-sheet" id="bpContact" hidden aria-labelledby="bpContactTitle">
     <div class="bp-sheet-head"><h2 id="bpContactTitle">Talk to us</h2><button type="button" class="bp-x" data-close="bpContact" aria-label="Close">×</button></div>
     <div class="bp-contact" id="bpContactList"></div>
+    <button type="button" class="bp-btn primary bp-book-btn" id="bpBookBtn">Book an inspection</button>
+  </section>
+
+  <section class="bp-sheet bp-book" id="bpBook" hidden aria-labelledby="bpBookTitle">
+    <div class="bp-sheet-head"><h2 id="bpBookTitle">Book an inspection</h2><button type="button" class="bp-x" data-close="bpBook" aria-label="Close">×</button></div>
+    <form id="bpBookForm" novalidate>
+      <label>Your name<input name="name" id="bpbName" autocomplete="name" required maxlength="80"></label>
+      <label>Phone or WhatsApp<input name="phone" id="bpbPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="0803 000 0000"></label>
+      <label>Email <small>(if you prefer)</small><input name="email" id="bpbEmail" type="email" autocomplete="email" maxlength="254"></label>
+      <label id="bpbUnitRow" hidden>Unit<select name="unit_id" id="bpbUnit"><option value="">Any unit</option></select></label>
+      <label>Day you would like to visit<input name="visit_date" id="bpbDate" type="date"></label>
+      <label>Message <small>(optional)</small><textarea name="message" id="bpbMsg" rows="3" maxlength="1000"></textarea></label>
+      <div class="bp-hp" aria-hidden="true"><label>Leave this empty<input name="website" id="bpbWebsite" tabindex="-1" autocomplete="off"></label></div>
+      <p class="bp-form-msg" id="bpbOut" role="alert"></p>
+      <button type="submit" class="bp-btn primary" id="bpbSend">Send</button>
+    </form>
+    <div class="bp-thanks" id="bpbThanks" hidden role="status">
+      <h3>Thank you</h3>
+      <p id="bpbThanksText">We will call you shortly to fix the time.</p>
+    </div>
   </section>
 
   <div class="bp-hint" id="bpHint" hidden>Drag to turn · pinch to zoom</div>

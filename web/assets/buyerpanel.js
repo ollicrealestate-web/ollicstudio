@@ -54,7 +54,16 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
         el("button", { type: "button", class: "btn primary", id: "bpuSave", hidden: true }, "Save the units"),
         el("span", { class: "hint", id: "bpuMsg", role: "status" })),
       el("div", { class: "bpu-pick", id: "bpuPickBox", hidden: true }),
-      el("div", { class: "bpu-wrap" }, el("table", { class: "bpu-table", id: "bpuTable" }))));
+      el("div", { class: "bpu-wrap" }, el("table", { class: "bpu-table", id: "bpuTable" }))),
+    el("fieldset", { class: "bpf-leads", id: "bplBox", hidden: true }, el("legend", {}, "Buyers' requests and numbers ", el("span", { class: "bpl-new", id: "bplNew" })),
+      el("p", { class: "hint" }, "Inspections booked on the page arrive here (only you can see them). The numbers count what buyers did on the page in the last 30 days; nothing about who they are is kept."),
+      el("div", { class: "bpl-tiles", id: "bplTiles" }),
+      el("div", { class: "bpl-chart", id: "bplChart" }),
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "btn", id: "bplRefresh" }, "Refresh"),
+        el("button", { type: "button", class: "btn", id: "bplCsv" }, "Download as a spreadsheet"),
+        el("span", { class: "hint", id: "bplMsg", role: "status" })),
+      el("div", { class: "bpu-wrap" }, el("table", { class: "bpu-table bpl-table", id: "bplTable" }))));
   const $ = s => root.querySelector(s);
   let page = null;
 
@@ -171,7 +180,7 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
     try {
       page = (await store.publish(modelId(), { settings: s, scene: scene() })).page;
       $("#bpfMsg").textContent = "Published. Anyone with the link can open it.";
-      await showLive();
+      await showLive(); await loadLeads();
     } catch (err) { $("#bpfMsg").textContent = err.message || "The page could not be published."; }
     finally { b.disabled = false; }
   };
@@ -184,6 +193,73 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
     } catch (err) { $("#bpfMsg").textContent = err.message || "The page could not be unpublished."; }
     finally { b.disabled = false; }
   };
+  // ---------------------------------------------------------------- buyers' requests and the page's numbers
+  const LEAD_STATUS = { new: "New", contacted: "Contacted", visited: "Visited", closed: "Closed" };
+  let leads = [];
+  const TILES = [["view", "Opened"], ["enter", "Walked in"], ["unit", "Units looked at"], ["whatsapp", "WhatsApp"], ["call", "Calls"], ["lead", "Inspections booked"]];
+  async function loadLeads() {
+    $("#bplBox").hidden = !page;
+    if (!page || !store.leads) return;
+    $("#bplMsg").textContent = "";
+    try {
+      const [l, n] = await Promise.all([store.leads(modelId()), store.numbers(modelId())]);
+      leads = l.leads || [];
+      drawLeads(); drawNumbers(n);
+    } catch (err) { $("#bplMsg").textContent = err.message || "The requests could not be loaded."; }
+  }
+  function drawNumbers(n) {
+    $("#bplTiles").replaceChildren(...TILES.map(([k, label]) => el("div", { class: "bpl-tile", "data-k": k }, el("b", {}, String(n.totals?.[k] ?? 0)), el("span", {}, label))));
+    const days = n.days || [], top = Math.max(1, ...days.map(d => d.view)), W = 300, H = 56, bw = W / Math.max(1, days.length);
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H + 14}`); svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `Page opened per day, last ${days.length} days: ${days.reduce((s, d) => s + d.view, 0)} in all`);
+    days.forEach((d, i) => {
+      const h = d.view ? Math.max(2, (d.view / top) * H) : 0, r = document.createElementNS(NS, "rect");
+      r.setAttribute("x", (i * bw + 1).toFixed(1)); r.setAttribute("y", (H - h).toFixed(1)); r.setAttribute("width", Math.max(1, bw - 2).toFixed(1)); r.setAttribute("height", h.toFixed(1));
+      r.setAttribute("rx", "1.5"); r.setAttribute("class", "bpl-bar");
+      const t = document.createElementNS(NS, "title"); t.textContent = `${d.day}: opened ${d.view}`; r.append(t);
+      svg.append(r);
+    });
+    for (const [i, anchor] of [[0, "start"], [days.length - 1, "end"]]) if (days[i]) {
+      const t = document.createElementNS(NS, "text"); t.setAttribute("x", i ? W : 0); t.setAttribute("y", H + 12); t.setAttribute("text-anchor", anchor); t.setAttribute("class", "bpl-axis");
+      t.textContent = new Date(days[i].day + "T12:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" }); svg.append(t);
+    }
+    $("#bplChart").replaceChildren(el("span", { class: "hint" }, "Opened per day"), svg);
+  }
+  function drawLeads() {
+    const fresh = leads.filter(x => x.status === "new").length;
+    $("#bplNew").textContent = fresh ? `${fresh} new` : "";
+    const t = $("#bplTable");
+    if (!leads.length) { t.replaceChildren(el("caption", { class: "hint" }, "No requests yet. Share the link or the QR code to bring buyers to the page.")); $("#bplCsv").disabled = true; return; }
+    $("#bplCsv").disabled = false;
+    const when = s => new Date(s).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    t.replaceChildren(el("thead", {}, el("tr", {}, ...["Received", "Name", "Reach them", "Unit", "Day to visit", "Message", "Status"].map(h => el("th", { scope: "col" }, h)))),
+      el("tbody", {}, ...leads.map(x => {
+        const sel = el("select", { "aria-label": `${x.name}: status` }, ...Object.entries(LEAD_STATUS).map(([k, n]) => el("option", { value: k, selected: k === x.status }, n)));
+        sel.onchange = async () => {
+          sel.disabled = true;
+          try { const r = await store.setLeadStatus(modelId(), x.id, sel.value); Object.assign(x, r.lead); drawLeads(); }
+          catch (err) { sel.value = x.status; $("#bplMsg").textContent = err.message || "The status could not be changed."; }
+          finally { sel.disabled = false; }
+        };
+        const wa = x.phone ? x.phone.replace(/\D/g, "").replace(/^0(\d{10})$/, "234$1") : "";
+        return el("tr", { "data-lead": x.id, class: x.status === "new" ? "is-new" : null },
+          el("td", {}, when(x.created_at)), el("td", {}, x.name),
+          el("td", { class: "bpl-reach" }, x.phone ? el("a", { href: `tel:${x.phone.replace(/[^\d+]/g, "")}` }, x.phone) : null,
+            wa ? el("a", { href: `https://wa.me/${wa}`, target: "_blank", rel: "noopener" }, "WhatsApp") : null, x.email ? el("a", { href: `mailto:${x.email}` }, x.email) : null),
+          el("td", {}, x.unit_name || "—"), el("td", {}, x.visit_date ? new Date(x.visit_date + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) : "—"),
+          el("td", { class: "bpl-message" }, x.message || ""), el("td", {}, sel));
+      })));
+  }
+  $("#bplRefresh").onclick = () => loadLeads();
+  $("#bplCsv").onclick = async () => {
+    try {
+      const text = await store.leadsCsv(modelId());
+      const a = el("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: `${(page?.settings?.name || "buyer-page").replace(/[^A-Za-z0-9-]+/g, "-")}-requests.csv` });
+      document.body.append(a); a.click(); a.remove();
+    } catch (err) { $("#bplMsg").textContent = err.message || "The file could not be made."; }
+  };
+
   $("#bpfCopy").onclick = async () => {
     try { await navigator.clipboard.writeText($("#bpfLink").value); toast("Link copied."); }
     catch { $("#bpfLink").select(); toast("Select the link and copy it."); }
@@ -197,7 +273,9 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
       await showLive();
       try { units = (await store.getUnits(modelId())).units || []; } catch { units = []; }
       setDirty(false); drawUnits();
+      await loadLeads();
     },
+    get leads() { return leads; },
     get page() { return page; },
     get units() { return units; },
   };

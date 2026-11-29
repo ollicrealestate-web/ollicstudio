@@ -101,6 +101,18 @@ def test_publish_a_buyer_page_and_open_it_without_signing_in(stack, tmp_path):
         bp.screenshot(path=str(shots / "e2e-buyer-page.png"))
         assert not bp.evaluate("document.cookie") and "collins@buyer.test" not in bp.content()
 
+        # the buyer books an inspection; it reaches the architect's Studio, and only theirs
+        bp.click("#bpContactBtn"); bp.click("#bpBookBtn"); bp.wait_for_selector("#bpBook:not([hidden])")
+        bp.fill("#bpbName", "Ada Obi"); bp.fill("#bpbPhone", "0803 123 4567"); bp.fill("#bpbMsg", "Saturday morning?")
+        bp.wait_for_timeout(2100)                                                # a person takes a moment; a robot does not
+        bp.click("#bpbSend"); bp.wait_for_selector("#bpbThanks:not([hidden])", timeout=15000)
+        assert [x["name"] for x in stack["repo"].buyer_leads] == ["Ada Obi"]
+        page.click("#bplRefresh")
+        page.wait_for_function("document.querySelector('#bplNew').textContent === '1 new'", timeout=15000)
+        assert "Ada Obi" in page.inner_text("#bplTable") and "Saturday morning?" in page.inner_text("#bplTable")
+        assert page.inner_text(".bpl-tile[data-k=lead] b") == "1" and int(page.inner_text(".bpl-tile[data-k=view] b")) >= 1
+        bp.click("[data-close=bpBook]")
+
         # unpublish: the link says so; publish again: the same link works
         page.click("#bpfUnpublish"); page.wait_for_selector("#bpfLive", state="hidden")
         assert not stack["storage"].buckets["buyer-pages"]
