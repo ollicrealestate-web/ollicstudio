@@ -26,6 +26,9 @@ from app.openai_images import ImageResult, ProviderError
 SECRET = "test-secret-for-hs256-tokens-only-0123456789"
 
 
+BUYER_PAGE_OWNERS: dict[str, str] = {}   # what the database tells the storage policy: whose page a slug is
+
+
 class FakeRepo:
     def __init__(self):
         self.projects: dict[str, dict] = {}
@@ -47,6 +50,10 @@ class FakeRepo:
         self.material_prefs: dict[str, dict] = {}
         self.user_materials: dict[str, dict] = {}
         self.model_cameras: dict[str, dict] = {}
+        self.buyer_pages: dict[str, dict] = {}
+        self.model_units: dict[str, dict] = {}
+        self.buyer_leads: list[dict] = []
+        self.buyer_stats: dict[tuple, int] = {}
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
@@ -103,6 +110,102 @@ class FakeRepo:
     def get_model_cameras(self, user, model_id):
         r = self.model_cameras.get(model_id)
         return copy.deepcopy(r) if r and r["owner_id"] == user.id else None
+
+    def get_buyer_page(self, user, model_id):
+        r = self.buyer_pages.get(model_id)
+        return copy.deepcopy(r) if r and r["owner_id"] == user.id else None
+
+    def put_buyer_page(self, user, model_id, record):
+        m = self.models.get(model_id)
+        assert m and m["owner_id"] == user.id and m["project_id"] == record["project_id"], "the database would refuse a page for another user's model"
+        old = self.buyer_pages.get(model_id) or {"id": str(uuid.uuid4()), "created_at": self._now(), "published": False, "published_at": None, "glb_path": None}
+        assert not any(p["slug"] == record["slug"] and k != model_id for k, p in self.buyer_pages.items()), "slugs are unique"
+        self.buyer_pages[model_id] = {**old, **copy.deepcopy(record), "model_id": model_id, "owner_id": user.id, "updated_at": self._now()}
+        BUYER_PAGE_OWNERS[record["slug"]] = user.id
+        return copy.deepcopy(self.buyer_pages[model_id])
+
+    def update_buyer_page(self, user, model_id, fields):
+        r = self.buyer_pages.get(model_id)
+        if not r or r["owner_id"] != user.id:
+            return None
+        if fields.get("glb_path"):
+            assert fields["glb_path"].split("/")[0] == r["slug"], "the database checks the file is under the page's slug"
+        r.update(copy.deepcopy(fields)); r["updated_at"] = self._now()
+        return copy.deepcopy(r)
+
+    def public_buyer_page(self, slug):
+        for p in self.buyer_pages.values():
+            if p["slug"] == slug and p.get("published") and p.get("glb_path"):   # as buyer_page_public(): only what the page shows
+                show = (p["settings"] or {}).get("show") or {}
+                units = []
+                for u in (self.model_units.get(p["model_id"]) or {}).get("units", []):
+                    x = {k: u.get(k) for k in ("id", "name", "floor", "bedrooms", "area", "spaces")}
+                    if show.get("availability", True):
+                        x["status"] = u.get("status")
+                    if show.get("prices", False):
+                        x["price"] = u.get("price")
+                    units.append({k: v for k, v in x.items() if v is not None})
+                return {"slug": p["slug"], "settings": copy.deepcopy(p["settings"]), "scene": copy.deepcopy(p["scene"]), "glb_path": p["glb_path"],
+                        "published_at": p["published_at"], "units": units}
+        return None
+
+    # as buyer_lead_submit(), buyer_page_event() and the owner-only policies
+    def _published(self, slug):
+        return next((p for p in self.buyer_pages.values() if p["slug"] == slug and p.get("published") and p.get("glb_path")), None)
+
+    def submit_buyer_lead(self, slug, lead):
+        import datetime as _dt
+        p = self._published(slug)
+        if not p:
+            return {"ok": False, "error": "gone"}
+        now = _dt.datetime.now(_dt.timezone.utc)
+        recent = [x for x in self.buyer_leads if x["page_id"] == p["id"] and x["ip_hash"] == lead.get("ip_hash")
+                  and now - _dt.datetime.fromisoformat(x["created_at"]) < _dt.timedelta(minutes=10)]
+        if len(recent) >= 3:
+            return {"ok": False, "error": "rate"}
+        unit = next((u for u in (self.model_units.get(p["model_id"]) or {}).get("units", []) if u["id"] == lead.get("unit_id")), None)
+        self.buyer_leads.append({"id": str(uuid.uuid4()), "page_id": p["id"], "owner_id": p["owner_id"], "kind": lead["kind"], "name": lead["name"],
+                                 "phone": lead.get("phone"), "email": lead.get("email"), "message": lead.get("message"),
+                                 "unit_id": unit["id"] if unit else None, "unit_name": unit["name"] if unit else None, "visit_date": lead.get("visit_date"),
+                                 "status": "new", "ip_hash": lead.get("ip_hash"), "created_at": now.isoformat()})
+        k = (p["id"], now.date().isoformat(), "lead"); self.buyer_stats[k] = self.buyer_stats.get(k, 0) + 1
+        return {"ok": True}
+
+    def buyer_page_event(self, slug, kind):
+        import datetime as _dt
+        p = self._published(slug)
+        if not p or kind not in ("view", "enter", "whatsapp", "call", "email", "unit"):
+            return False
+        k = (p["id"], _dt.date.today().isoformat(), kind); self.buyer_stats[k] = self.buyer_stats.get(k, 0) + 1
+        return True
+
+    _LEAD_FIELDS = ("id", "kind", "name", "phone", "email", "message", "unit_id", "unit_name", "visit_date", "status", "created_at")
+
+    def list_buyer_leads(self, user, page_id):
+        rows = [x for x in self.buyer_leads if x["page_id"] == page_id and x["owner_id"] == user.id]
+        return [{k: x[k] for k in self._LEAD_FIELDS} for x in sorted(rows, key=lambda x: x["created_at"], reverse=True)]
+
+    def update_buyer_lead(self, user, page_id, lead_id, status):
+        for x in self.buyer_leads:
+            if x["id"] == lead_id and x["page_id"] == page_id and x["owner_id"] == user.id:
+                x["status"] = status
+                return {k: x[k] for k in self._LEAD_FIELDS}
+        return None
+
+    def buyer_page_stats(self, user, page_id, since):
+        if not any(p["id"] == page_id and p["owner_id"] == user.id for p in self.buyer_pages.values()):
+            return []
+        return [{"day": d, "kind": k, "n": n} for (pid, d, k), n in sorted(self.buyer_stats.items()) if pid == page_id and d >= since]
+
+    def get_model_units(self, user, model_id):
+        r = self.model_units.get(model_id)
+        return copy.deepcopy(r) if r and r["owner_id"] == user.id else None
+
+    def put_model_units(self, user, model_id, units):
+        m = self.models.get(model_id)
+        assert m and m["owner_id"] == user.id, "the database would refuse units for another user's model"
+        self.model_units[model_id] = {"model_id": model_id, "owner_id": user.id, "units": copy.deepcopy(units), "updated_at": self._now()}
+        return copy.deepcopy(self.model_units[model_id])
 
     def put_model_cameras(self, user, model_id, record):
         m = self.models.get(model_id)
@@ -370,14 +473,21 @@ class FakeStorage:
     """Buckets keyed by name; source files live in "source-files" (the default)."""
 
     def __init__(self):
-        self.buckets: dict[str, dict[str, tuple[bytes, str]]] = {"source-files": {}, "renders": {}, "models": {}, "videos": {}, "sketch-ai": {}, "user-materials": {}}
+        self.buckets: dict[str, dict[str, tuple[bytes, str]]] = {"source-files": {}, "renders": {}, "models": {}, "videos": {}, "sketch-ai": {}, "user-materials": {}, "buyer-pages": {}}
+        self.page_owners = BUYER_PAGE_OWNERS   # Buyer pages: slug -> owner (the storage policy checks it in the database)
 
     @property
     def objects(self):
         return self.buckets["source-files"]
 
+    def _own_path(self, user, path, bucket):
+        if bucket == "buyer-pages":   # under the page's slug: allowed when the database says the page is the user's
+            slug = path.split("/")[0]
+            return self.page_owners.get(slug) == user.id
+        return path.split("/")[0] == user.id
+
     def upload(self, user, path, data, content_type, bucket=None):
-        assert path.split("/")[0] == user.id, "storage policy would reject an upload outside the user's folder"
+        assert self._own_path(user, path, bucket), "storage policy would reject an upload outside the user's folder"
         b = self.buckets[bucket or "source-files"]
         assert path not in b, "objects are never overwritten"
         b[path] = (bytes(data), content_type)
@@ -387,7 +497,7 @@ class FakeStorage:
 
     def remove(self, user, paths, bucket=None):
         for p in paths:
-            assert p.split("/")[0] == user.id
+            assert self._own_path(user, p, bucket)
             self.buckets[bucket or "source-files"].pop(p, None)
 
     def download(self, user, path, bucket=None):
@@ -396,6 +506,9 @@ class FakeStorage:
 
     def signed_urls(self, user, paths, bucket=None, expires_in=3600):
         return {p: f"https://example.supabase.co/storage/v1/object/sign/{bucket}/{p}?token=t" for p in paths if p.split("/")[0] == user.id and p in self.buckets[bucket or "source-files"]}
+
+    def public_url(self, path, bucket):
+        return f"https://example.supabase.co/storage/v1/object/public/{bucket}/{path}"
 
 
 def make_token(sub: str, *, email: str | None = None, exp_in: int = 3600, aud: str = "authenticated", role: str = "authenticated", secret: str = SECRET) -> str:

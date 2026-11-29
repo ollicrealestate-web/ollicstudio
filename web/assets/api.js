@@ -27,7 +27,27 @@ async function request(method, path, body, retry = true, extra = {}) {
   return data;
 }
 
+/** A file from the server as text (an SVG QR code), with the user's token. */
+async function requestText(path) {
+  const token = await accessToken();
+  if (!token) throw new ApiError(401, "Sign in to continue.");
+  const res = await fetch(base() + path, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+  if (!res) throw new ApiError(0, "Could not reach the Ollic server. Check your connection and try again.");
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).detail || "Request failed.");
+  return res.text();
+}
+
 export const api = {
+  getBuyerPage: modelId => request("GET", `/models/${modelId}/buyer-page`),
+  publishBuyerPage: (modelId, body) => request("POST", `/models/${modelId}/buyer-page`, body),
+  unpublishBuyerPage: modelId => request("DELETE", `/models/${modelId}/buyer-page`),
+  getUnits: modelId => request("GET", `/models/${modelId}/units`),
+  putUnits: (modelId, units) => request("PUT", `/models/${modelId}/units`, { units }),
+  buyerPageQr: (modelId, origin) => requestText(`/models/${modelId}/buyer-page/qr.svg?origin=${encodeURIComponent(origin)}`),
+  buyerLeads: modelId => request("GET", `/models/${modelId}/buyer-page/leads`),
+  setLeadStatus: (modelId, leadId, status) => request("PATCH", `/models/${modelId}/buyer-page/leads/${leadId}`, { status }),
+  buyerLeadsCsv: modelId => requestText(`/models/${modelId}/buyer-page/leads.csv`),
+  buyerNumbers: (modelId, days = 30) => request("GET", `/models/${modelId}/buyer-page/numbers?days=${days}`),
   // realistic materials: what each part of a model shows (what the user changed), favourites and recently used
   getModelMaterials: modelId => request("GET", `/models/${modelId}/materials`),
   putModelMaterials: (modelId, assignments) => request("PUT", `/models/${modelId}/materials`, { assignments }),

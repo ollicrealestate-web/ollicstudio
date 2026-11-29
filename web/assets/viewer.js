@@ -44,10 +44,10 @@ class ShiftCamera extends THREE.PerspectiveCamera {
 }
 
 const PLAN_CUT = 1.3;                 // the section cut: 1.3 m above a floor, as on a floor plan
-const SOLID_FOR_WALKING = new Set(["IfcWall", "IfcWallStandardCase", "IfcColumn", "IfcCurtainWall", "IfcRailing", "IfcWindow", "IfcPlate", "IfcMember", "IfcBuildingElementProxy", "IfcStair", "IfcStairFlight", "IfcFurnishingElement", "IfcFurniture"]);
+export const SOLID_FOR_WALKING = new Set(["IfcWall", "IfcWallStandardCase", "IfcColumn", "IfcCurtainWall", "IfcRailing", "IfcWindow", "IfcPlate", "IfcMember", "IfcBuildingElementProxy", "IfcStair", "IfcStairFlight", "IfcFurnishingElement", "IfcFurniture"]);
 const lowPower = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4;
 
-export function createViewer(host, { onSelect } = {}) {
+export function createViewer(host, { onSelect, readOnly = false } = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, powerPreference: "high-performance" });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -481,6 +481,7 @@ export function createViewer(host, { onSelect } = {}) {
     if (moved) return;
     const hit = hitAt(e);
     if (frontPick && hit) { const f = frontPick; frontPick = null; f(hit); return; }
+    if (readOnly) return;   // a page for viewing only (the Buyer page): nothing is selected
     select(hit ? hit.object : null, hit);
   });
   // the orbit turns round what is under the pointer (at its depth on the view's centre line, so the view does not jump),
@@ -515,9 +516,9 @@ export function createViewer(host, { onSelect } = {}) {
   renderer.domElement.addEventListener("keydown", e => {
     if (mode !== "walk") return;
     const k = e.key.toLowerCase();
-    if (MOVE_KEYS.includes(k)) { keys.add(k); e.preventDefault(); }
+    if (MOVE_KEYS.includes(k)) { if (!keys.has(k)) stepWalk(performance.now()); keys.add(k); e.preventDefault(); }
   });
-  renderer.domElement.addEventListener("keyup", e => keys.delete(e.key.toLowerCase()));
+  renderer.domElement.addEventListener("keyup", e => { if (mode === "walk") stepWalk(performance.now()); keys.delete(e.key.toLowerCase()); });
   renderer.domElement.addEventListener("blur", () => keys.clear());
 
   function forward() { return new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)); }
@@ -668,7 +669,16 @@ export function createViewer(host, { onSelect } = {}) {
     ray.far = Infinity;
     return false;
   }
-  function stepWalk(dt, now) {
+  // walking goes by the time a button or key is held, not by frames: a slow phone that draws a frame a second still
+  // walks and turns the right amount (the time is settled when the button is let go, and walked in short steps, each
+  // checked against the walls)
+  let walkAt = performance.now();
+  function stepWalk(now) {
+    let left = Math.min(3, Math.max(0, (now - walkAt) / 1000));
+    walkAt = now;
+    while (left > 1e-4) { const dt = Math.min(0.1, left); left -= dt; walkStep(dt, now); }
+  }
+  function walkStep(dt, now) {
     let f = hold.fwd, t = hold.turn, side = 0, up = hold.up;
     if (keys.has("w") || keys.has("arrowup")) f += 1;
     if (keys.has("s") || keys.has("arrowdown")) f -= 1;
@@ -987,10 +997,10 @@ export function createViewer(host, { onSelect } = {}) {
   // When the view stops, it is drawn once more with ambient occlusion.
   function tick() {
     frame = requestAnimationFrame(tick);
-    const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+    const now = performance.now(); last = now;
     if (owner) return;   // the animation draws its own frames
     stepFly(now);
-    if (mode === "walk") stepWalk(dt, now); else controls.update();
+    if (mode === "walk") stepWalk(now); else controls.update();
     if (dirty) {
       dirty = false; stillTimer = now; taa.accumulateIndex = -1;
       if (labels.children.length) placeLabels();
@@ -1341,6 +1351,8 @@ export function createViewer(host, { onSelect } = {}) {
   /** Shows a pose in the live view (for previewing a path). */
   function showPose(p) {
     if (mode === "walk") leaveWalk();
+    // any turn still easing out (a drag, the slow turn) is spent first, so the view lands exactly where it was saved
+    { const d = controls.enableDamping; controls.enableDamping = false; controls.update(); controls.enableDamping = d; }
     camera.up.set(0, 1, 0); if (p.up) camera.up.fromArray(p.up);
     camera.position.fromArray(p.position); controls.target.fromArray(p.target);
     pic = p.aspect ? { aspect: p.aspect, v: p.fov, shift: p.shift || [0, 0] } : null;
@@ -1358,6 +1370,48 @@ export function createViewer(host, { onSelect } = {}) {
       if (m === "interior" && was !== "interior") lookInto();
     },
     rooms() { return rooms().map((r, i) => ({ index: i, name: r.name, storey: r.storey })); },
+    /** Each room (IfcSpace) as the Buyer page needs it: its names, apartment groups, floor, floor area (m², from its own
+     * underside) and the underside's triangles (world x, y, z: to draw units on the floor plate and plans). */
+    spaces() {
+      const out = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+      for (const e of elements) {
+        if (e.userData.ifcType !== "IfcSpace") continue;
+        e.updateWorldMatrix(true, false);
+        const g = e.geometry, pos = g.attributes.position, idx = g.index, tri = idx ? idx.count / 3 : pos.count / 3, flat = [];
+        let area = 0;
+        for (let t = 0; t < tri; t++) {
+          const i0 = idx ? idx.getX(3 * t) : 3 * t, i1 = idx ? idx.getX(3 * t + 1) : 3 * t + 1, i2 = idx ? idx.getX(3 * t + 2) : 3 * t + 2;
+          a.fromBufferAttribute(pos, i0).applyMatrix4(e.matrixWorld); b.fromBufferAttribute(pos, i1).applyMatrix4(e.matrixWorld); c.fromBufferAttribute(pos, i2).applyMatrix4(e.matrixWorld);
+          n.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
+          const len = n.length();
+          if (len < 1e-9 || n.y / len > -0.9) continue;   // the underside only (facing down)
+          area += len / 2;
+          flat.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        }
+        const box = new THREE.Box3().setFromObject(e);
+        out.push({ id: e.userData.globalId, name: e.userData.name || "", longName: e.userData.longName || "", zones: e.userData.zones || [], storey: e.userData.storey || null,
+          area: +area.toFixed(2), floorY: box.min.y, top: box.max.y, centre: box.getCenter(new THREE.Vector3()).toArray(), underside: new Float32Array(flat) });
+      }
+      return out;
+    },
+    /** The floors, bottom to top: their names and the height of each floor's lowest point. */
+    storeyLevels() { return storeys.map(s => ({ name: s, y: storeyLow[s] })); },
+    /** Fades every part above a floor (so the floor plate shows), or brings them all back (null). */
+    fadeAbove(storeyName, opacity = 0.1) {
+      const i = storeyName ? storeys.indexOf(storeyName) : -1;
+      for (const e of elements) {
+        const above = i >= 0 && storeys.indexOf(e.userData.storey) > i;
+        if (above && !e.userData.faded) {
+          e.userData.faded = e.material;
+          const m = e.material.clone(); m.transparent = true; m.opacity = Math.min(m.opacity ?? 1, opacity); m.depthWrite = false;
+          e.material = m; e.castShadow = false;
+        } else if (!above && e.userData.faded) {
+          e.material.dispose(); e.material = e.userData.faded; e.userData.faded = null;
+          e.castShadow = classicOn ? e.userData.shadowClassic : e.userData.shadowReal;
+        }
+      }
+      redraw();
+    },
     walkTo,
     leaveWalk,
     changeFloor,
@@ -1365,7 +1419,15 @@ export function createViewer(host, { onSelect } = {}) {
     goTo,
     get room() { return room; },
     get mode() { return mode; },
-    hold(fwd, turn, up = 0) { hold.fwd = fwd; hold.turn = turn; hold.up = up; redraw(); },
+    hold(fwd, turn, up = 0) { if (mode === "walk") stepWalk(performance.now()); else walkAt = performance.now(); hold.fwd = fwd; hold.turn = turn; hold.up = up; redraw(); },
+    /** Walking: stands at a spot (feet on the floor at feetY), looking along yawRad (0 = towards -z) and pitchRad. */
+    standAt(x, feetY, z, yawRad, pitchRad = -0.05) {
+      if (mode !== "walk") { enterWalk(); apply(); }
+      feet = feetY; yaw = yawRad; pitch = pitchRad; room = null;
+      camera.position.set(x, feetY + EYE, z); near = []; nearAt = 0; aim();
+    },
+    /** Walking: where the walker stands and looks. */
+    get look() { return { yaw, pitch, feet, eye: EYE }; },
     pose() {
       const t = mode === "walk" ? camera.position.clone().add(forward()) : controls.target.clone();
       return { mode: mode === "walk" ? "walk" : "orbit", position: camera.position.toArray().map(v => +v.toFixed(3)), target: t.toArray().map(v => +v.toFixed(3)), fov: camera.fov };
@@ -1544,6 +1606,12 @@ export function createViewer(host, { onSelect } = {}) {
       const b = frameBox, size = b.getSize(new THREE.Vector3());
       return { storeys: storeys.slice(), rooms: rooms().map(r => r.name), width_m: +size.x.toFixed(1), depth_m: +size.z.toFixed(1), height_m: +size.y.toFixed(1) };
     },
+    /** The view turns slowly round the building (the Buyer page's first screen) until the person touches it. */
+    autoTurn(on, speed = 0.6) { controls.autoRotate = !!on; controls.autoRotateSpeed = speed; redraw(); },
+    get turning() { return controls.autoRotate; },
+    /** Things around the building that are not part of the model (a Buyer page's street and trees): drawn, shadowed, never picked. */
+    addScenery(obj) { obj.userData.scenery = true; scene.add(obj); redraw(); return () => { scene.remove(obj); redraw(); }; },
+    redraw,
     engine() { return { THREE, scene, camera, renderer, elements, storeys, sun, hemi, ground, groundY, frame: frameBox.clone(), host, render: () => renderer.render(scene, camera), resize, sky, site, light: lightNow(), env: () => cubeRT.texture, classic: () => classicOn, quality }; },
   };
 }

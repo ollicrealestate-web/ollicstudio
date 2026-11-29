@@ -38,6 +38,7 @@ class Settings:
     renders_bucket: str = "renders"
     models_bucket: str = "models"
     videos_bucket: str = "videos"
+    buyer_bucket: str = "buyer-pages"   # public: a published Buyer page's model, under its unguessable slug
     # Cloudflare Workers AI: a free allowance every day (10,000 neurons).
     cloudflare_account_id: str | None = None
     cloudflare_api_token: str | None = field(default=None, repr=False)  # server only
@@ -127,6 +128,7 @@ class Settings:
             renders_bucket=os.environ.get("RENDERS_BUCKET", "renders").strip() or "renders",
             models_bucket=os.environ.get("MODELS_BUCKET", "models").strip() or "models",
             videos_bucket=os.environ.get("VIDEOS_BUCKET", "videos").strip() or "videos",
+            buyer_bucket=os.environ.get("BUYER_BUCKET", "buyer-pages").strip() or "buyer-pages",
             cloudflare_account_id=os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip() or None,
             cloudflare_api_token=os.environ.get("CLOUDFLARE_API_TOKEN", "").strip() or None,
             cloudflare_image_model=os.environ.get("CLOUDFLARE_IMAGE_MODEL", "").strip() or "@cf/black-forest-labs/flux-2-klein-4b",

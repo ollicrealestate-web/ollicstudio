@@ -57,8 +57,30 @@ async function enterApp() {
   const user = await session.loadUser().catch(() => null);
   if (!user) { authMode("in"); show("authView"); return; }
   $("#userEmail").textContent = user.email || ""; $("#userNav").hidden = false;
+  if (await fromSketch()) return;
   const id = new URLSearchParams(location.search).get("project");
   if (id) openProject(id); else listProjects();
+}
+
+/* a Buyer page from Ollic Sketch: the sketch's IFC, handed over in this tab, is read into 3D in a new project named after
+   the sketch, and the Buyer page form opens on it */
+const SKETCH_TO_BUYER = "ollic.sketchToBuyer";
+let buyerFromSketch = false;
+async function fromSketch() {
+  let h = null;
+  try { h = JSON.parse(sessionStorage.getItem(SKETCH_TO_BUYER) || "null"); sessionStorage.removeItem(SKETCH_TO_BUYER); } catch { h = null; }
+  if (location.hash === "#buyer-from-sketch") history.replaceState(null, "", location.pathname);
+  if (!h?.ifc || Date.now() - (h.at || 0) > 60 * 60 * 1000) return false;
+  try {
+    const p = await api.createProject(h.name || "Sketch");
+    await openProject(p.id);
+    chooseService("model");
+    buyerFromSketch = true;
+    const file = new File([h.ifc], `${(h.name || "sketch").replace(/[^A-Za-z0-9 -]+/g, "").trim() || "sketch"}.ifc`, { type: "application/x-step" });
+    toast("Your design from Ollic Sketch is being read into 3D. The Buyer page form opens when it is ready.");
+    uploadForService([file]);
+    return true;
+  } catch (err) { handle(err); return false; }
 }
 
 async function listProjects() {
@@ -529,7 +551,9 @@ async function loadModels() {
     await initLight().catch(() => {}); restoreLight();
     await matPanel?.load();
     await camPanel?.load();
+    if (!$("#buyerPanel").hidden) await buyerPanel?.load();
     window.__ollic = { viewer, modelId: viewerModelId };   // for the browser tests
+    if (buyerFromSketch) { buyerFromSketch = false; if ($("#buyerPanel").hidden) $("#buyerBtn").click(); }
     const pick = $("#storeySelect");
     pick.replaceChildren(el("option", { value: "" }, "All floors"), ...info.storeys.map(s => el("option", { value: s }, s)));
     $("#storeyPick").hidden = info.storeys.length < 2;
@@ -577,6 +601,23 @@ document.querySelectorAll("[data-hold]").forEach(b => {
 });
 
 let camPanel = null;
+/* the Buyer page: a public 3D page of this model (one link, a QR code) */
+let buyerPanel = null;
+$("#buyerBtn").onclick = async () => {
+  const p = $("#buyerPanel"), open = p.hidden; p.hidden = !open;
+  $("#buyerBtn").setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  if (!buyerPanel) {
+    const { createBuyerPanel } = await import("./buyerpanel.js");
+    buyerPanel = createBuyerPanel({ root: p, viewer: () => viewer, modelId: () => viewerModelId, projectName: () => current?.name, projectId: () => current?.id, toast,
+      store: { get: id => api.getBuyerPage(id), publish: (id, body) => api.publishBuyerPage(id, body), unpublish: id => api.unpublishBuyerPage(id), qr: (id, origin) => api.buyerPageQr(id, origin),
+        getUnits: id => api.getUnits(id), putUnits: (id, units) => api.putUnits(id, units),
+        leads: id => api.buyerLeads(id), setLeadStatus: (id, leadId, status) => api.setLeadStatus(id, leadId, status), leadsCsv: id => api.buyerLeadsCsv(id),
+        numbers: id => api.buyerNumbers(id), outputs: pid => api.outputs(pid), videos: pid => api.videos(pid), cameras: id => api.getCameras(id) } });
+  }
+  if (!viewerModelId) { toast("Open the 3D model first."); return; }
+  await buyerPanel.load();
+};
 // the Camera settings sit beside the 3D preview (below it on a phone, with the preview kept in sight), so every change shows at once
 $("#camBtn").onclick = () => {
   const p = $("#camPanel"), open = p.hidden; p.hidden = !open;
