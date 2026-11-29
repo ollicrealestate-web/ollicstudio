@@ -1183,6 +1183,20 @@ $("#fileOpen").onclick = openDialogList;
 $("#fileSave").onclick = () => app.store.save();
 $("#fileCopy").onclick = () => app.store.save({ asCopy: true });
 $("#fileExport").onclick = () => exportDialog();
+// a Buyer page from this sketch: the building goes to the Studio as an IFC, is read into 3D there in a new project
+// named after the sketch, and the Buyer page form opens on it (publish from there, as for any model)
+const SKETCH_TO_BUYER = "ollic.sketchToBuyer";
+$("#fileBuyer").onclick = () => {
+  if (hasProposal(app.doc)) { app.toast(`The ${OPTION_NAME} is still open: accept or discard it in the Ollic AI panel first.`, true); return; }
+  if (!app.doc.walls.length) { app.toast("Draw the building's walls first: a Buyer page shows the building in 3D.", true); return; }
+  let r;
+  try { r = modelIfc(app, THREE, { name: app.doc.name || "Sketch", typeMark: o => OP.typeMark(app.doc, o) }); }
+  catch (e) { app.toast(e.message || String(e), true); return; }
+  if (!(r.counts.IFCWALL > 0)) { app.toast("Draw the building's walls first: a Buyer page shows the building in 3D.", true); return; }
+  try { sessionStorage.setItem(SKETCH_TO_BUYER, JSON.stringify({ name: (app.doc.name || "Sketch").slice(0, 80), ifc: r.text, at: Date.now() })); }
+  catch { app.toast("This design is too large to send to the Studio from here. Export it as IFC (Export > IFC) and upload it in the Studio.", true); return; }
+  location.assign("app.html#buyer-from-sketch");
+};
 function exportDialog() {
   const lvs = LV.sorted(app.doc), scale = app.prefs.exportScale || "100";
   openDialog(`<h3>Export</h3><div class="sk-export">

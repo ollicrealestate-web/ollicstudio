@@ -186,11 +186,11 @@ async function enterBuilding() {
   const v = state.viewer, w = state.walk; if (!w) return;
   stopTurning(); sheet("bpFloors", false); sheet("bpUnit", false); state.floors?.show(null);
   $("#bp").classList.add("walking");
-  $("#bpEnterBtn").hidden = true; $("#bpFloorsBtn").hidden = true; $("#bpRoomsBtn").hidden = false; $("#bpOutBtn").hidden = false;
+  $("#bpEnterBtn").hidden = true; $("#bpFloorsBtn").hidden = true; $("#bpRoomsBtn").hidden = !w.rooms.length; $("#bpOutBtn").hidden = false;
   $("#bpWalk").hidden = false; $("#bpHint").hidden = true;
   count("enter");
   await w.enter();
-  if (v.mode === "walk") { $("#bpHint").textContent = "Drag to look round · tap a room on the plan"; $("#bpHint").hidden = false; setTimeout(() => { $("#bpHint").hidden = true; }, 5000); }
+  if (v.mode === "walk") { $("#bpHint").textContent = w.rooms.length ? "Drag to look round · tap a room on the plan" : "Drag to look round · hold the arrows to walk"; $("#bpHint").hidden = false; setTimeout(() => { $("#bpHint").hidden = true; }, 5000); }
 }
 function leaveBuilding() {
   const v = state.viewer, w = state.walk; if (!w) return;
@@ -364,7 +364,9 @@ async function start() {
   // walking in, room to room
   state.walk = createWalk({ viewer: v, el, onRoom: r => { $("#bpHere").textContent = roomTitle(r); if (!$("#bpRooms").hidden) drawRoomList(); } });
   $("#bp").append(state.walk.planBox);
-  $("#bpEnterBtn").hidden = show.walk === false || !state.walk.rooms.length;
+  // walking in: with rooms, room to room; without (a sketch, or an IFC without rooms), freely from the most open spot
+  state.walkable = state.walk.rooms.length > 0 || e.elements.some(x => /^IfcWall/.test(x.userData.ifcType));
+  $("#bpEnterBtn").hidden = show.walk === false || !state.walkable;
   $("#bpView").addEventListener("pointerdown", () => state.walk?.stop());
   let down = null;
   $("#bpView").addEventListener("pointerdown", ev => { down = [ev.clientX, ev.clientY]; });

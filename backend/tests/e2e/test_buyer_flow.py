@@ -123,3 +123,46 @@ def test_publish_a_buyer_page_and_open_it_without_signing_in(stack, tmp_path):
         bp.reload(); bp.wait_for_function("window.__buyer?.ready", timeout=60000)
         assert not errors and not berrors, errors + berrors
         browser.close()
+
+
+def test_a_buyer_page_from_ollic_sketch(stack):
+    """In Sketch, "Buyer page" takes the design to the Studio: a new project named after the sketch, the model read
+    into 3D, and the Buyer page form open on it, ready to publish."""
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(args=GL_ARGS)
+        page = browser.new_page(viewport={"width": 1280, "height": 900}, reduced_motion="reduce")
+        errors = []; page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(stack["url"] + "/app.html#sign-up")
+        page.fill("#upName", "Collins"); page.fill("#upEmail", "sketch@buyer.test"); page.fill("#upPassword", "correct-horse-1")
+        page.click("#signUpForm button[type=submit]"); page.wait_for_selector("#projectsView:not([hidden])")
+        page.goto(stack["url"] + "/sketch.html")
+        page.wait_for_function("window.__sketch?.ready", timeout=60000)
+        page.evaluate("""async () => {
+          const M = await import("./assets/sketch/model.js"), G = await import("./assets/sketch/geom.js"),
+                W = await import("./assets/sketch/walls.js"), F = await import("./assets/sketch/floors.js");
+          const doc = M.newProject("Guzape Duplex");
+          const ring = [[0, 0], [0, 8000], [10000, 8000], [10000, 0]];
+          ring.forEach((pt, i) => doc.walls.push(W.makeWall(doc, { a: G.P(...pt), b: G.P(...ring[(i + 1) % 4]), baseLevelId: doc.levels[0].id, topLevelId: null,
+                                                                  unconnectedHeight: 3000, typeId: "wt-ext225" })));
+          const loop = pts => pts.map((q, i) => ({ shape: "line", a: G.P(...q), b: G.P(...pts[(i + 1) % pts.length]) }));
+          doc.floors.push(F.makeFloor(doc, { levelId: doc.levels[0].id, typeId: "ft-gfb150", boundary: loop(ring) }));
+          window.__sketch.loadDoc(M.normalize(doc));
+        }""")
+        page.click("#fileBuyer")
+        page.wait_for_url("**/app.html*", timeout=20000)
+        page.wait_for_selector("#viewerWrap:not([hidden]) canvas", timeout=90000)
+        page.wait_for_function("window.__ollic?.modelId", timeout=90000)
+        page.wait_for_selector("#buyerPanel:not([hidden]) #bpfPublish", timeout=30000)
+        assert page.inner_text("#projectName") == "Guzape Duplex" and page.input_value("#bpfName") == "Guzape Duplex"
+        assert any(x["name"] == "Guzape Duplex" for x in stack["repo"].projects.values())
+        page.fill("#bpfCity", "Abuja"); page.click("#bpfPublish")
+        page.wait_for_selector("#bpfLive:not([hidden])", timeout=30000)
+        link = page.input_value("#bpfLink")
+        buyer = browser.new_context(viewport={"width": 412, "height": 860}, has_touch=True, is_mobile=True)
+        bp = buyer.new_page(); berrors = []; bp.on("pageerror", lambda e: berrors.append(str(e)))
+        bp.goto(link)
+        bp.wait_for_function("window.__buyer?.ready || window.__buyer?.error", timeout=60000)
+        assert bp.evaluate("window.__buyer.error") is None and bp.inner_text("#bpName") == "Guzape Duplex"
+        assert bp.evaluate("window.__buyer.viewer.engine().elements.filter(e => /^IfcWall/.test(e.userData.ifcType)).length") >= 4
+        assert not errors and not berrors, errors + berrors
+        browser.close()

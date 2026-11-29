@@ -251,6 +251,13 @@ export function createWalk({ viewer, el, onRoom = () => {}, onMove = () => {} })
   }
   /** In through the front door: a moment outside it, then a glide in to the room it opens into. */
   async function enter() {
+    if (!rooms.length) {
+      // no rooms in the model (a sketch, or an IFC exported without them): in at the most open spot of a typical floor,
+      // to walk freely (the walls stop the walker)
+      busy = true;
+      try { trace = []; await fadeTo(() => viewer.walkTo()); last = { how: "fade", to: null, entered: true }; return last; }
+      finally { busy = false; }
+    }
     build();
     const [fx, fz] = viewer.front.dir;
     const ent = entrances.slice().sort((a, b) => (b.door[0] * fx + b.door[1] * fz) - (a.door[0] * fx + a.door[1] * fz))[0];
@@ -332,7 +339,7 @@ export function createWalk({ viewer, el, onRoom = () => {}, onMove = () => {} })
     const r = roomAt(cam.x, feet + 0.1, cam.z);
     if (r !== here) { here = r; onRoom(r); }
     const floor = r?.storey ?? planFloor;
-    if (floor !== planFloor || !plan) drawMini(floor);
+    if (rooms.length && (floor !== planFloor || !plan)) drawMini(floor);
     if (plan && you) {
       const [px, py] = plan.at(cam.x, cam.z), yaw = viewer.look.yaw, [dx, dy] = plan.dirOf(-Math.sin(yaw), -Math.cos(yaw));
       const ang = (Math.atan2(dx, -dy) * 180) / Math.PI;
@@ -359,7 +366,7 @@ export function createWalk({ viewer, el, onRoom = () => {}, onMove = () => {} })
     get entrances() { build(); return entrances; },
     planBox,
     roomAt, inside, spotOf, way,
-    enter: async () => { planBox.hidden = false; addCeilings(); cancelAnimationFrame(raf); loop(); return enter(); },
+    enter: async () => { planBox.hidden = !rooms.length; addCeilings(); cancelAnimationFrame(raf); loop(); return enter(); },
     get ceilings() { return ceilings; },
     go,
     stop() { glide?.stop(); },

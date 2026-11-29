@@ -57,8 +57,30 @@ async function enterApp() {
   const user = await session.loadUser().catch(() => null);
   if (!user) { authMode("in"); show("authView"); return; }
   $("#userEmail").textContent = user.email || ""; $("#userNav").hidden = false;
+  if (await fromSketch()) return;
   const id = new URLSearchParams(location.search).get("project");
   if (id) openProject(id); else listProjects();
+}
+
+/* a Buyer page from Ollic Sketch: the sketch's IFC, handed over in this tab, is read into 3D in a new project named after
+   the sketch, and the Buyer page form opens on it */
+const SKETCH_TO_BUYER = "ollic.sketchToBuyer";
+let buyerFromSketch = false;
+async function fromSketch() {
+  let h = null;
+  try { h = JSON.parse(sessionStorage.getItem(SKETCH_TO_BUYER) || "null"); sessionStorage.removeItem(SKETCH_TO_BUYER); } catch { h = null; }
+  if (location.hash === "#buyer-from-sketch") history.replaceState(null, "", location.pathname);
+  if (!h?.ifc || Date.now() - (h.at || 0) > 60 * 60 * 1000) return false;
+  try {
+    const p = await api.createProject(h.name || "Sketch");
+    await openProject(p.id);
+    chooseService("model");
+    buyerFromSketch = true;
+    const file = new File([h.ifc], `${(h.name || "sketch").replace(/[^A-Za-z0-9 -]+/g, "").trim() || "sketch"}.ifc`, { type: "application/x-step" });
+    toast("Your design from Ollic Sketch is being read into 3D. The Buyer page form opens when it is ready.");
+    uploadForService([file]);
+    return true;
+  } catch (err) { handle(err); return false; }
 }
 
 async function listProjects() {
@@ -531,6 +553,7 @@ async function loadModels() {
     await camPanel?.load();
     if (!$("#buyerPanel").hidden) await buyerPanel?.load();
     window.__ollic = { viewer, modelId: viewerModelId };   // for the browser tests
+    if (buyerFromSketch) { buyerFromSketch = false; if ($("#buyerPanel").hidden) $("#buyerBtn").click(); }
     const pick = $("#storeySelect");
     pick.replaceChildren(el("option", { value: "" }, "All floors"), ...info.storeys.map(s => el("option", { value: s }, s)));
     $("#storeyPick").hidden = info.storeys.length < 2;

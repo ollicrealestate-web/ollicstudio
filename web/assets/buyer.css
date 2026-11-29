@@ -14,7 +14,7 @@ html, body { margin: 0; height: 100%; background: #0b0b0c; color: var(--ink); fo
 body { overflow: hidden; overscroll-behavior: none; }
 button { font: inherit; }
 .bp { position: fixed; inset: 0; }
-.bp-view { position: absolute; inset: 0; touch-action: none; }
+.bp-view { position: absolute; inset: 0; touch-action: none; z-index: 0; }   /* its own layer: a fade inside it never dims the buttons */
 .bp-view canvas { display: block; width: 100%; height: 100%; }
 
 .bp-head {
