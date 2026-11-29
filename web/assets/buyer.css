@@ -45,6 +45,7 @@ button { font: inherit; }
 .bp-sheet {
   position: absolute; left: 12px; right: 12px; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 72px); max-width: 440px; margin: 0 auto;
   background: rgba(16, 16, 18, 0.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px 16px;
+  z-index: 4;
 }
 .bp-sheet-head { display: flex; align-items: center; justify-content: space-between; }
 .bp-sheet h2 { margin: 0; font-size: 1.15rem; }
@@ -98,6 +99,47 @@ button { font: inherit; }
 .bp-rooms li span:last-child { color: var(--muted); }
 .bp-unit-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .bp-unit-acts .bp-btn { display: inline-flex; align-items: center; text-decoration: none; }
+/* walking */
+.bp-fade { position: absolute; inset: 0; background: #0b0b0c; opacity: 0; pointer-events: none; transition: opacity 0.22s ease; z-index: 3; }
+.bp-fade.on { opacity: 1; }
+.bp.walking .bp-tag, .bp.walking .bp-where { display: none; }
+.bp.walking .bp-name { font-size: clamp(1.05rem, 3.6vw, 1.5rem); }
+.bp-walk { position: absolute; inset: 0; pointer-events: none; }
+.bp-here {
+  position: absolute; left: 18px; top: calc(max(14px, env(safe-area-inset-top)) + 64px); padding: 6px 12px; border-radius: 99px;
+  background: var(--glass); border: 1px solid var(--line); font-weight: 650; font-size: 0.95rem; max-width: calc(100vw - 210px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bp-here:empty { display: none; }
+.bp-mini {
+  position: absolute; right: 12px; top: calc(max(14px, env(safe-area-inset-top)) + 56px); width: 150px; padding: 6px; border-radius: 14px;
+  background: rgba(244, 241, 234, 0.94); border: 1px solid rgba(0, 0, 0, 0.12); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); pointer-events: auto; z-index: 2;
+}
+.bp-mini svg { display: block; width: 100%; height: auto; }
+.bp-mini-floor { font: 650 0.72rem var(--f); color: #3d3a35; padding: 0 2px 2px; }
+.bp-mini g[data-room] { cursor: pointer; }
+.bp-mini .bp-plan-room { stroke-width: 1.2; }
+.bp-mini g[data-room]:hover .bp-plan-room, .bp-mini g[data-room]:focus .bp-plan-room { fill: #f8e3e3; stroke: #f8e3e3; }
+.bp-mini g.here .bp-plan-room { fill: color-mix(in srgb, var(--brand) 22%, #fff); stroke: color-mix(in srgb, var(--brand) 22%, #fff); }
+.bp-mini .bp-plan-wall { stroke-width: 1.6; }
+.bp-you-dot { fill: var(--brand); stroke: #fff; stroke-width: 1.5; }
+.bp-you-cone { fill: var(--brand); opacity: 0.35; }
+.bp-pad { position: absolute; left: 14px; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 74px); display: grid; grid-template: "a up b" 48px "left c right" 48px "d down e" 48px / 48px 48px 48px; pointer-events: auto; }
+.bp-padb {
+  border-radius: 12px; border: 1px solid var(--line); background: var(--glass); color: var(--ink); font-size: 1.05rem; cursor: pointer; touch-action: none;
+  -webkit-user-select: none; user-select: none; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.bp-padb:active, .bp-padb.on { background: var(--brand); color: #fff; }
+.bp-padb.up { grid-area: up; } .bp-padb.down { grid-area: down; } .bp-padb.left { grid-area: left; } .bp-padb.right { grid-area: right; }
+.bp-rooms-sheet { max-height: calc(100dvh - 140px); overflow: auto; }
+.bp-rooms-sheet h3 { margin: 12px 2px 6px; font-size: 0.85rem; color: var(--muted); font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
+.bp-room-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.bp-room-list button {
+  width: 100%; min-height: 46px; padding: 6px 12px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05);
+  color: var(--ink); font-weight: 600; font-size: 0.95rem; text-align: left; cursor: pointer;
+}
+.bp-room-list button[aria-current=true] { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 24%, transparent); }
+.bp-room-list small { display: block; color: var(--muted); font-weight: 450; font-size: 0.8rem; }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { .bp-spinner { animation: none; } }
 @media (min-width: 900px) {

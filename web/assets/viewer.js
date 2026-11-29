@@ -44,7 +44,7 @@ class ShiftCamera extends THREE.PerspectiveCamera {
 }
 
 const PLAN_CUT = 1.3;                 // the section cut: 1.3 m above a floor, as on a floor plan
-const SOLID_FOR_WALKING = new Set(["IfcWall", "IfcWallStandardCase", "IfcColumn", "IfcCurtainWall", "IfcRailing", "IfcWindow", "IfcPlate", "IfcMember", "IfcBuildingElementProxy", "IfcStair", "IfcStairFlight", "IfcFurnishingElement", "IfcFurniture"]);
+export const SOLID_FOR_WALKING = new Set(["IfcWall", "IfcWallStandardCase", "IfcColumn", "IfcCurtainWall", "IfcRailing", "IfcWindow", "IfcPlate", "IfcMember", "IfcBuildingElementProxy", "IfcStair", "IfcStairFlight", "IfcFurnishingElement", "IfcFurniture"]);
 const lowPower = matchMedia("(pointer: coarse)").matches || (navigator.hardwareConcurrency || 8) <= 4;
 
 export function createViewer(host, { onSelect, readOnly = false } = {}) {
@@ -988,7 +988,7 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
   // When the view stops, it is drawn once more with ambient occlusion.
   function tick() {
     frame = requestAnimationFrame(tick);
-    const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+    const now = performance.now(), dt = Math.min(0.2, (now - last) / 1000); last = now;   // slow phones still walk at the right speed (each step is still checked against the walls)
     if (owner) return;   // the animation draws its own frames
     stepFly(now);
     if (mode === "walk") stepWalk(dt, now); else controls.update();
@@ -1409,6 +1409,14 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
     get room() { return room; },
     get mode() { return mode; },
     hold(fwd, turn, up = 0) { hold.fwd = fwd; hold.turn = turn; hold.up = up; redraw(); },
+    /** Walking: stands at a spot (feet on the floor at feetY), looking along yawRad (0 = towards -z) and pitchRad. */
+    standAt(x, feetY, z, yawRad, pitchRad = -0.05) {
+      if (mode !== "walk") { enterWalk(); apply(); }
+      feet = feetY; yaw = yawRad; pitch = pitchRad; room = null;
+      camera.position.set(x, feetY + EYE, z); near = []; nearAt = 0; aim();
+    },
+    /** Walking: where the walker stands and looks. */
+    get look() { return { yaw, pitch, feet, eye: EYE }; },
     pose() {
       const t = mode === "walk" ? camera.position.clone().add(forward()) : controls.target.clone();
       return { mode: mode === "walk" ? "walk" : "orbit", position: camera.position.toArray().map(v => +v.toFixed(3)), target: t.toArray().map(v => +v.toFixed(3)), fov: camera.fov };

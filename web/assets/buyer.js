@@ -5,11 +5,12 @@ import { createViewer } from "./viewer.js";
 import { buildSetting } from "./setting.js";
 import { createFloors, STATUS_COLOUR } from "./buyerfloors.js";
 import { naira, STATUSES } from "./units.js";
+import { createWalk } from "./buyerwalk.js";
 
 const $ = s => document.querySelector(s);
 const api = (window.OLLIC_CONFIG?.apiUrl || "").replace(/\/$/, "");
 const slug = (location.pathname.match(/^\/p\/([a-z0-9-]{8,80})\/?$/) || [])[1] || new URLSearchParams(location.search).get("slug") || "";
-const state = { ready: false, data: null, viewer: null, error: null, floors: null };
+const state = { ready: false, data: null, viewer: null, error: null, floors: null, walk: null };
 window.__buyer = state;
 
 /** A phone number as WhatsApp wants it: country code and digits only (a Nigerian 0815… becomes 234815…). */
@@ -56,6 +57,7 @@ function sheet(id, open) {
   p.hidden = !open; btn?.setAttribute("aria-expanded", String(open));
 }
 $("#bpContactBtn").onclick = () => sheet("bpContact", $("#bpContact").hidden);
+$("#bpRoomsBtn").onclick = () => { const open = $("#bpRooms").hidden; sheet("bpRooms", open); if (open) drawRoomList(); };
 $("#bpFloorsBtn").onclick = () => { const open = $("#bpFloors").hidden; sheet("bpFloors", open); if (open) drawFloorList(); };
 
 // ---------------------------------------------------------------- floors and units
@@ -73,6 +75,60 @@ function drawFloorList() {
   $("#bpLegend").hidden = show.availability === false || !f.units.length;
 }
 $("#bpAllFloors").onclick = () => { state.floors?.show(null); drawFloorList(); firstView(state.viewer); };
+
+// ---------------------------------------------------------------- walking in
+/** The unit a room belongs to, if any (to say "Flat 1A · Kitchen"). */
+const unitOfRoom = id => (state.data?.units || []).find(u => (u.spaces || []).includes(id));
+function roomTitle(r) {
+  if (!r) return "";
+  const u = unitOfRoom(r.id), name = u ? r.label.replace(new RegExp(`^${u.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*[-–:]?\\s*`, "i"), "") : r.label;
+  return u ? `${u.name} · ${name}` : name;
+}
+function drawRoomList() {
+  const w = state.walk; if (!w) return;
+  const levels = state.viewer.storeyLevels().slice().reverse(), groups = [];
+  const byFloor = new Map();
+  for (const r of w.rooms) byFloor.set(r.storey, [...(byFloor.get(r.storey) || []), r]);
+  const order = [...levels.map(l => l.name).filter(n => byFloor.has(n)), ...[...byFloor.keys()].filter(n => !levels.some(l => l.name === n))];
+  for (const f of order) {
+    const list = byFloor.get(f).slice().sort((a, b) => roomTitle(a).localeCompare(roomTitle(b), undefined, { numeric: true }));
+    groups.push(el("h3", {}, f || "Rooms"), el("ul", { class: "bp-room-list" }, ...list.map(r => {
+      const b = el("button", { type: "button", "data-room": r.id, "aria-current": String(w.here === r) }, roomTitle(r), r.area ? el("small", {}, `${r.area.toFixed(1)} m²`) : null);
+      b.onclick = () => { sheet("bpRooms", false); goRoom(r); };
+      return el("li", {}, b);
+    })));
+  }
+  $("#bpRoomList").replaceChildren(...groups);
+}
+async function goRoom(r) { await state.walk?.go(r); }
+async function enterBuilding() {
+  const v = state.viewer, w = state.walk; if (!w) return;
+  stopTurning(); sheet("bpFloors", false); sheet("bpUnit", false); state.floors?.show(null);
+  $("#bp").classList.add("walking");
+  $("#bpEnterBtn").hidden = true; $("#bpFloorsBtn").hidden = true; $("#bpRoomsBtn").hidden = false; $("#bpOutBtn").hidden = false;
+  $("#bpWalk").hidden = false; $("#bpHint").hidden = true;
+  await w.enter();
+  if (v.mode === "walk") { $("#bpHint").textContent = "Drag to look round · tap a room on the plan"; $("#bpHint").hidden = false; setTimeout(() => { $("#bpHint").hidden = true; }, 5000); }
+}
+function leaveBuilding() {
+  const v = state.viewer, w = state.walk; if (!w) return;
+  w.leave(); sheet("bpRooms", false);
+  $("#bp").classList.remove("walking");
+  $("#bpWalk").hidden = true; $("#bpHere").textContent = "";
+  $("#bpEnterBtn").hidden = false; $("#bpRoomsBtn").hidden = true; $("#bpOutBtn").hidden = true;
+  $("#bpFloorsBtn").hidden = !state.floorsShown;
+  v.leaveWalk(); firstView(v);
+}
+$("#bpEnterBtn").onclick = () => enterBuilding();
+$("#bpOutBtn").onclick = () => leaveBuilding();
+// the walking pad: hold to walk or turn (phones); arrow keys and W/S do the same on a keyboard
+for (const b of document.querySelectorAll(".bp-padb")) {
+  const on = ev => { ev.preventDefault(); state.walk?.stop(); b.classList.add("on"); state.viewer?.hold(+b.dataset.f, +b.dataset.t); try { b.setPointerCapture(ev.pointerId); } catch { /* not a real pointer */ } };
+  const off = () => { b.classList.remove("on"); state.viewer?.hold(0, 0); };
+  b.addEventListener("pointerdown", on);
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, off);
+  b.addEventListener("contextmenu", ev => ev.preventDefault());
+}
 
 /** The words a buyer sends about one unit (WhatsApp). */
 export function unitMessage(s, u) {
@@ -156,7 +212,13 @@ async function start() {
   // floors and units
   const show = data.settings?.show || {};
   state.floors = createFloors({ viewer: v, data, el, onUnit: openUnit });
-  $("#bpFloorsBtn").hidden = show.floors === false || !(state.floors.levels.length > 1 || (data.units || []).length);
+  state.floorsShown = show.floors !== false && (state.floors.levels.length > 1 || (data.units || []).length > 0);
+  $("#bpFloorsBtn").hidden = !state.floorsShown;
+  // walking in, room to room
+  state.walk = createWalk({ viewer: v, el, onRoom: r => { $("#bpHere").textContent = roomTitle(r); if (!$("#bpRooms").hidden) drawRoomList(); } });
+  $("#bp").append(state.walk.planBox);
+  $("#bpEnterBtn").hidden = show.walk === false || !state.walk.rooms.length;
+  $("#bpView").addEventListener("pointerdown", () => state.walk?.stop());
   let down = null;
   $("#bpView").addEventListener("pointerdown", ev => { down = [ev.clientX, ev.clientY]; });
   $("#bpView").addEventListener("pointerup", ev => {

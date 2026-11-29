@@ -23,6 +23,9 @@
   </header>
 
   <nav class="bp-bar" id="bpBar" aria-label="Explore the building" hidden>
+    <button type="button" class="bp-btn" id="bpEnterBtn" hidden>Enter</button>
+    <button type="button" class="bp-btn" id="bpRoomsBtn" aria-controls="bpRooms" aria-expanded="false" hidden>Rooms</button>
+    <button type="button" class="bp-btn" id="bpOutBtn" hidden>Outside</button>
     <button type="button" class="bp-btn" id="bpFloorsBtn" aria-controls="bpFloors" aria-expanded="false" hidden>Floors</button>
     <button type="button" class="bp-btn primary" id="bpContactBtn" aria-controls="bpContact" aria-expanded="false">Contact</button>
   </nav>
@@ -43,6 +46,21 @@
       <a class="bp-btn primary" id="bpUnitAsk" target="_blank" rel="noopener">Ask about this unit</a>
     </div>
   </section>
+
+  <section class="bp-sheet bp-rooms-sheet" id="bpRooms" hidden aria-labelledby="bpRoomsTitle">
+    <div class="bp-sheet-head"><h2 id="bpRoomsTitle">Rooms</h2><button type="button" class="bp-x" data-close="bpRooms" aria-label="Close">×</button></div>
+    <div id="bpRoomList"></div>
+  </section>
+
+  <div class="bp-walk" id="bpWalk" hidden>
+    <div class="bp-here" id="bpHere" role="status" aria-live="polite"></div>
+    <div class="bp-pad" id="bpPad" aria-label="Walk">
+      <button type="button" class="bp-padb up" data-f="1" data-t="0" aria-label="Walk forward">▲</button>
+      <button type="button" class="bp-padb left" data-f="0" data-t="1" aria-label="Turn left">◀</button>
+      <button type="button" class="bp-padb right" data-f="0" data-t="-1" aria-label="Turn right">▶</button>
+      <button type="button" class="bp-padb down" data-f="-1" data-t="0" aria-label="Walk back">▼</button>
+    </div>
+  </div>
 
   <section class="bp-sheet" id="bpContact" hidden aria-labelledby="bpContactTitle">
     <div class="bp-sheet-head"><h2 id="bpContactTitle">Talk to us</h2><button type="button" class="bp-x" data-close="bpContact" aria-label="Close">×</button></div>

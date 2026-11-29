@@ -4,6 +4,7 @@
 // sizes, bedrooms, size, price when shown, and the buttons). Units and their status come from the page's public reply
 // and are refreshed while the page is open.
 import { naira, STATUSES } from "./units.js";
+import { drawPlan } from "./buyerplan.js";
 
 export const STATUS_COLOUR = { available: "#2fa35a", reserved: "#e0a020", sold: "#8b8f94" };
 
@@ -100,46 +101,11 @@ export function createFloors({ viewer, data, el, onUnit = () => {}, onFloor = ()
     return hit ? units.find(u => u.id === hit.object.userData.unit) || null : null;
   }
 
-  /** A unit's plan: its rooms' undersides seen from above, the front at the bottom, room names and sizes. */
+  /** A unit's plan: its rooms' undersides seen from above, the front at the bottom, room names. */
   function plan(u, { width = 320, height = 240 } = {}) {
     const rooms = (u.spaces || []).map(id => spaces.get(id)).filter(Boolean);
-    if (!rooms.length) return null;
-    const [fx, fz] = viewer.front.dir, sx = -fz, sz = fx;   // on the plan: x along the front, y away from it (front at the bottom)
-    const to = (x, z) => [x * sx + z * sz, -(x * fx + z * fz)];
-    let mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
-    const polys = rooms.map(r => {
-      const pts = [];
-      for (let i = 0; i < r.underside.length; i += 3) { const p = to(r.underside[i], r.underside[i + 2]); pts.push(p); mnx = Math.min(mnx, p[0]); mny = Math.min(mny, p[1]); mxx = Math.max(mxx, p[0]); mxy = Math.max(mxy, p[1]); }
-      return { r, pts };
-    });
-    const pad = 12, k = Math.min((width - 2 * pad) / Math.max(0.1, mxx - mnx), (height - 2 * pad) / Math.max(0.1, mxy - mny));
-    const ox = (width - (mxx - mnx) * k) / 2, oy = (height - (mxy - mny) * k) / 2;    // centred
-    const X = x => ox + (x - mnx) * k, Y = y => oy + (y - mny) * k;
-    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", `0 0 ${width} ${height}`); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `Floor plan of ${u.name}`);
-    for (const { r, pts } of polys) {
-      const path = document.createElementNS(NS, "path");
-      let dpath = "";
-      for (let i = 0; i < pts.length; i += 3) dpath += `M${X(pts[i][0]).toFixed(1)} ${Y(pts[i][1]).toFixed(1)}L${X(pts[i + 1][0]).toFixed(1)} ${Y(pts[i + 1][1]).toFixed(1)}L${X(pts[i + 2][0]).toFixed(1)} ${Y(pts[i + 2][1]).toFixed(1)}Z`;
-      path.setAttribute("d", dpath); path.setAttribute("class", "bp-plan-room");
-      svg.append(path);
-      // the room's outline: the triangles' edges that are not shared with another triangle of the room
-      const key = p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`, edges = new Map();
-      for (let i = 0; i < pts.length; i += 3) for (const [a, c] of [[pts[i], pts[i + 1]], [pts[i + 1], pts[i + 2]], [pts[i + 2], pts[i]]]) {
-        const ka = key(a), kc = key(c), k2 = ka < kc ? ka + "|" + kc : kc + "|" + ka;
-        edges.set(k2, edges.has(k2) ? null : [ka, kc]);
-      }
-      const outline = document.createElementNS(NS, "path");
-      outline.setAttribute("d", [...edges.values()].filter(Boolean).map(([ka, kc]) => `M${ka.replace(",", " ")}L${kc.replace(",", " ")}`).join(""));
-      outline.setAttribute("class", "bp-plan-wall");
-      svg.append(outline);
-      const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
-      const t = document.createElementNS(NS, "text");
-      t.setAttribute("x", X(cx).toFixed(1)); t.setAttribute("y", Y(cy).toFixed(1)); t.setAttribute("class", "bp-plan-label");
-      t.textContent = roomName(r).replace(new RegExp(`^${u.name}\\s*[-–:]?\\s*`, "i"), "");
-      svg.append(t);
-    }
-    return svg;
+    const p = drawPlan(rooms, viewer.front.dir, { width, height, title: `Floor plan of ${u.name}`, label: r => roomName(r).replace(new RegExp(`^${u.name}\\s*[-–:]?\\s*`, "i"), "") });
+    return p ? p.svg : null;
   }
   const roomName = r => r.longName || r.name || "Room";
   const roomsOf = u => (u.spaces || []).map(id => spaces.get(id)).filter(Boolean).map(r => ({ name: roomName(r).replace(new RegExp(`^${u.name}\\s*[-–:]?\\s*`, "i"), ""), area: r.area }));
