@@ -71,6 +71,12 @@ class Contact(_Strict):
 class Brand(_Strict):
     name: str = Field("OLLIC", min_length=1, max_length=60)
     colour: str = "#d42127"
+    partner: str | None = Field(None, max_length=60)      # "with ..." (an agent or partner), shown beside the name
+
+    @field_validator("name", "partner")
+    @classmethod
+    def _words(cls, v):
+        return (" ".join(str(v).split()) or None) if v is not None else v
 
     @field_validator("colour")
     @classmethod
@@ -132,9 +138,36 @@ class Scene(_Strict):
         return v
 
 
+class GalleryPick(_Strict):
+    kind: Literal["render", "film"]
+    id: uuid.UUID
+
+
+class ViewPose(_Strict):
+    position: list[float] = Field(..., min_length=3, max_length=3)
+    target: list[float] = Field(..., min_length=3, max_length=3)
+    fov: float = Field(45, gt=5, lt=120)
+
+    @field_validator("position", "target")
+    @classmethod
+    def _finite(cls, v):
+        if any(not (-1e5 < x < 1e5) for x in v):
+            raise ValueError("a view is out of range")
+        return v
+
+
+class ViewIn(_Strict):
+    name: str = Field(..., min_length=1, max_length=80)
+    pose: ViewPose
+
+
 class PublishIn(_Strict):
     settings: PageSettings
     scene: Scene = Scene()
+    gallery: list[GalleryPick] = Field(default_factory=list, max_length=24)   # the owner's renders and films to show
+    views: list[ViewIn] = Field(default_factory=list, max_length=12)           # saved camera views, as buttons on the page
+    logo: str | None = Field(None, max_length=2_000_000)                       # a new logo: data:image/png|jpeg|webp;base64,...
+    remove_logo: bool = False
 
 
 class Unit(_Strict):
@@ -186,55 +219,195 @@ def _new_slug(name: str) -> str:
     return f"{base}-{''.join(secrets.choice(_ALPHABET) for _ in range(10))}"
 
 
-def _owner_view(page: dict | None) -> dict:
+def _owner_view(page: dict | None, request: Request | None = None, user: CurrentUser | None = None) -> dict:
     if not page:
         return {"page": None}
+    assets, scene = page.get("assets") or {}, page.get("scene") or {}
+    logo_url = None
+    if assets.get("logo") and request is not None:
+        try:
+            logo_url = _storage(request).signed_urls(user, [assets["logo"]], bucket=request.app.state.settings.models_bucket).get(assets["logo"])
+        except BackendUnavailable:
+            logo_url = None
     return {"page": {"id": page["id"], "slug": page["slug"], "path": f"/p/{page['slug']}", "published": bool(page.get("published")),
-                     "published_at": page.get("published_at"), "updated_at": page.get("updated_at"), "settings": page.get("settings") or {}}}
+                     "published_at": page.get("published_at"), "updated_at": page.get("updated_at"), "settings": page.get("settings") or {},
+                     "gallery": assets.get("gallery") or [], "views": scene.get("views") or [], "logo_url": logo_url, "has_logo": bool(assets.get("logo")),
+                     "notes": page.get("_notes") or []}}
 
 
 @router.get("/models/{model_id}/buyer-page")
 def get_page(model_id: uuid.UUID, request: Request, user: CurrentUser = Depends(get_current_user)):
     _own_model(request, user, model_id)
-    return _owner_view(_repo(request).get_buyer_page(user, str(model_id)))
+    return _owner_view(_repo(request).get_buyer_page(user, str(model_id)), request, user)
+
+
+LOGO_PX = 512
+FILM_MAX = 140 * 1024 * 1024        # the public folder takes files up to 150 MB
+_PIC_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+
+
+def _logo_png(data_url: str) -> bytes:
+    """A logo sent from the Studio, checked (a real PNG, JPEG or WebP picture) and redrawn as a PNG at most 512 px (so
+    nothing but the picture is kept)."""
+    import base64
+    import io as _io
+
+    from PIL import Image
+    m = re.fullmatch(r"data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)", data_url or "")
+    if not m:
+        raise HTTPException(422, "The logo must be a PNG, JPEG or WebP picture.")
+    try:
+        raw = base64.b64decode(m.group(2), validate=False)
+        im = Image.open(_io.BytesIO(raw)); im.verify()
+        im = Image.open(_io.BytesIO(raw)); im.load()
+    except Exception:
+        raise HTTPException(422, "The logo picture could not be read.")
+    if im.format not in ("PNG", "JPEG", "WEBP"):
+        raise HTTPException(422, "The logo must be a PNG, JPEG or WebP picture.")
+    im = im.convert("RGBA")
+    im.thumbnail((LOGO_PX, LOGO_PX))
+    out = _io.BytesIO(); im.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def _public_paths(page: dict | None) -> list[str]:
+    """Every file a page has in the public folder: its model, logo, gallery and materials."""
+    if not page:
+        return []
+    scene, settings = page.get("scene") or {}, page.get("settings") or {}
+    paths = [page.get("glb_path"), (settings.get("brand") or {}).get("logo")]
+    paths += [g.get("path") for g in scene.get("gallery") or []]
+    paths += [p for m in scene.get("materials") or [] for p in (m.get("maps") or {}).values()]
+    return [p for p in paths if isinstance(p, str) and p.startswith(page["slug"] + "/")]
 
 
 @router.post("/models/{model_id}/buyer-page")
 def publish(model_id: uuid.UUID, body: PublishIn, request: Request, user: CurrentUser = Depends(get_current_user)):
-    """Publishes the page (or updates it: the link stays the same). The model file is copied as it is now."""
+    """Publishes the page (or updates it: the link stays the same). The model file, the logo, the chosen renders and
+    films, and the owner's own materials the model uses are copied into the page's public folder as they are now."""
     model = _own_model(request, user, model_id)
     repo, storage, settings = _repo(request), _storage(request), request.app.state.settings
     page = repo.get_buyer_page(user, str(model_id))
+    old = page
     slug = page["slug"] if page else _new_slug(body.settings.name)
-    fields = {"project_id": model["project_id"], "slug": slug, "settings": body.settings.model_dump(), "scene": body.scene.model_dump()}
-    # the row first (the storage folder belongs to the page's owner through it), then the file, then published
-    page = repo.put_buyer_page(user, str(model_id), {**fields, **({} if page else {"published": False})})
-    old = page.get("glb_path")
-    new = f"{slug}/model-{int(time.time() * 1000)}.glb"
+    assets = dict((page or {}).get("assets") or {})
+    notes: list[str] = []
+    page_settings = body.settings.model_dump()
+    # everything is checked before anything changes: a refused publish leaves the page as it was
+    logo_png = _logo_png(body.logo) if body.logo else None
+    chosen = []
+    for pick in body.gallery:
+        row = repo.get_rendered_image(user, str(pick.id)) if pick.kind == "render" else repo.get_video(user, str(pick.id))
+        if not row or row.get("project_id") != model["project_id"]:
+            raise HTTPException(422, f"A {'picture' if pick.kind == 'render' else 'film'} chosen for the gallery is not one of this project's.")
+        chosen.append((pick, row))
+    # a new page's row first (the storage folder belongs to the page's owner through it), then the files, then published
+    if not page:
+        page = repo.put_buyer_page(user, str(model_id), {"project_id": model["project_id"], "slug": slug, "settings": page_settings,
+                                                         "scene": body.scene.model_dump(), "published": False})
+    ms = int(time.time() * 1000)
+    folder = f"{slug}/v{ms}{secrets.token_hex(2)}"
+
+    # the logo: a new one is kept privately (to publish again later) and copied to the page
+    old_private_logo = assets.get("logo")
+    if logo_png:
+        png = logo_png
+        private = f"{user.id}/{model['project_id']}/buyer-logo-{ms}.png"
+        storage.upload(user, private, png, "image/png", bucket=settings.models_bucket)
+        assets["logo"] = private
+    elif body.remove_logo:
+        assets.pop("logo", None)
+    if assets.get("logo"):
+        try:
+            png = storage.download(user, assets["logo"], bucket=settings.models_bucket)
+            storage.upload(user, f"{folder}/logo.png", png, "image/png", bucket=settings.buyer_bucket)
+            page_settings["brand"]["logo"] = f"{folder}/logo.png"
+        except (BackendUnavailable, KeyError):
+            notes.append("The logo could not be copied; publish again to try once more.")
+
+    # the gallery: the owner's own renders and films of this project
+    gallery, picks = [], []
+    for i, (pick, row) in enumerate(chosen):
+        try:
+            if pick.kind == "render":
+                ext = (row["storage_path"].rsplit(".", 1)[-1] or "jpg").lower()
+                data = storage.download(user, row["storage_path"], bucket=settings.renders_bucket)
+                path = f"{folder}/g{i}.{ext if ext in _PIC_TYPES else 'jpg'}"
+                storage.upload(user, path, data, _PIC_TYPES.get(ext, "image/jpeg"), bucket=settings.buyer_bucket)
+                gallery.append({"kind": "render", "path": path, "label": row.get("label"), "w": row.get("width"), "h": row.get("height")})
+            else:
+                data = storage.download(user, row["storage_path"], bucket=settings.videos_bucket)
+                if len(data) > FILM_MAX:
+                    notes.append(f"The film \"{row.get('title') or 'film'}\" is larger than 140 MB, so it was left out.")
+                    continue
+                path = f"{folder}/g{i}.mp4"
+                storage.upload(user, path, data, "video/mp4", bucket=settings.buyer_bucket)
+                gallery.append({"kind": "film", "path": path, "title": row.get("title"), "label": row.get("label"), "w": row.get("width"), "h": row.get("height"),
+                                "duration": float(row.get("duration_s") or 0)})
+            picks.append({"kind": pick.kind, "id": str(pick.id)})
+        except (BackendUnavailable, KeyError):
+            notes.append("A gallery item could not be copied; publish again to try once more.")
+    assets["gallery"] = picks
+
+    # the owner's own materials the model uses (made from their photos): copied so buyers see them too
+    materials = []
+    mine = sorted({a["id"][3:] for a in body.scene.assignments.values() if str(a.get("id", "")).startswith("my-")})
+    for mid in mine[:40]:
+        try:
+            row = repo.get_user_material(user, mid)
+        except BackendUnavailable:
+            row = None
+        if not row:
+            continue
+        st, maps = row.get("settings") or {}, {}
+        for k, src in (row.get("maps") or {}).items():
+            if k not in ("color", "normal", "rough", "ao"):
+                continue
+            ext = src.rsplit(".", 1)[-1].lower()
+            try:
+                data = storage.download(user, src, bucket="user-materials")
+            except (BackendUnavailable, KeyError):
+                continue
+            path = f"{folder}/m/{mid}/{k}.{ext if ext in _PIC_TYPES else 'jpg'}"
+            storage.upload(user, path, data, _PIC_TYPES.get(ext, "image/jpeg"), bucket=settings.buyer_bucket)
+            maps[k] = path
+        if maps.get("color"):
+            materials.append({"id": f"my-{mid}", "name": row["name"], "cls": row["cls"], "size": st.get("size", 1), "sizeV": st.get("sizeV"),
+                              "rough": st.get("rough", 0.6), "metal": st.get("metal", 0), "plain": st.get("plain", "#cccccc"), "maps": maps})
+
+    # the model
+    new = f"{slug}/model-{ms}.glb"
     data = storage.download(user, model["glb_path"], bucket=settings.models_bucket)
     storage.upload(user, new, data, "model/gltf-binary", bucket=settings.buyer_bucket)
-    page = repo.update_buyer_page(user, str(model_id), {"glb_path": new, "published": True, "published_at": datetime.now(timezone.utc).isoformat()})
-    if old and old != new:
-        try:
-            storage.remove(user, [old], bucket=settings.buyer_bucket)
-        except BackendUnavailable:
-            log.warning("the old Buyer page file %s could not be removed", old)
-    return _owner_view(page)
+    scene = {**body.scene.model_dump(), "gallery": gallery, "views": [v.model_dump() for v in body.views], "materials": materials}
+    page = repo.update_buyer_page(user, str(model_id), {"project_id": model["project_id"], "glb_path": new, "published": True, "published_at": datetime.now(timezone.utc).isoformat(),
+                                                       "settings": page_settings, "scene": scene, "assets": assets})
+    # the old public copies, and a replaced private logo
+    stale = [p for p in _public_paths(old) if p not in set(_public_paths(page))]
+    for bucket, paths in ((settings.buyer_bucket, stale), (settings.models_bucket, [old_private_logo] if old_private_logo and old_private_logo != assets.get("logo") else [])):
+        if paths:
+            try:
+                storage.remove(user, paths, bucket=bucket)
+            except BackendUnavailable:
+                log.warning("old Buyer page files could not be removed: %s", paths[:3])
+    page["_notes"] = notes
+    return _owner_view(page, request, user)
 
 
 @router.delete("/models/{model_id}/buyer-page")
 def unpublish(model_id: uuid.UUID, request: Request, user: CurrentUser = Depends(get_current_user)):
-    """Takes the page offline at once and removes its public file. Its words stay, so publishing again keeps the link."""
+    """Takes the page offline at once and removes all its public files (model, logo, gallery, materials). Its words and
+    choices stay, so publishing again keeps the link and brings everything back."""
     _own_model(request, user, model_id)
     repo, storage, settings = _repo(request), _storage(request), request.app.state.settings
     page = repo.get_buyer_page(user, str(model_id))
     if not page:
         raise HTTPException(404, "This model has no Buyer page.")
-    old = page.get("glb_path")
+    paths = _public_paths(page)
     page = repo.update_buyer_page(user, str(model_id), {"published": False, "glb_path": None})
-    if old:
-        storage.remove(user, [old], bucket=settings.buyer_bucket)
-    return _owner_view(page)
+    if paths:
+        storage.remove(user, paths, bucket=settings.buyer_bucket)
+    return _owner_view(page, request, user)
 
 
 @router.get("/models/{model_id}/buyer-page/qr.svg")
@@ -262,9 +435,19 @@ def public_page(slug: str, request: Request):
     page = request.app.state.repo.public_buyer_page(slug)
     if not page or not page.get("glb_path"):
         return JSONResponse({"detail": "This page is no longer available."}, status_code=404, headers={"Cache-Control": "no-store"})
-    settings = request.app.state.settings
-    body = {"slug": page["slug"], "settings": page.get("settings") or {}, "scene": page.get("scene") or {}, "units": page.get("units") or [],
-            "model_url": request.app.state.storage.public_url(page["glb_path"], settings.buyer_bucket), "published_at": page.get("published_at")}
+    settings, storage = request.app.state.settings, request.app.state.storage
+    url = lambda p: storage.public_url(p, settings.buyer_bucket)   # noqa: E731
+    page_settings, scene = dict(page.get("settings") or {}), dict(page.get("scene") or {})
+    brand = dict(page_settings.get("brand") or {})
+    logo = brand.pop("logo", None)
+    page_settings["brand"] = brand
+    gallery = [{k: v for k, v in {**{k: g.get(k) for k in ("kind", "label", "title", "w", "h", "duration")}, "url": url(g["path"])}.items() if v is not None}
+               for g in scene.pop("gallery", None) or [] if g.get("path")]
+    materials = [{**{k: v for k, v in m.items() if k != "maps"}, "urls": {k: url(p) for k, p in (m.get("maps") or {}).items()}} for m in scene.pop("materials", None) or []]
+    views = scene.pop("views", None) or []
+    body = {"slug": page["slug"], "settings": page_settings, "scene": scene, "units": page.get("units") or [],
+            "model_url": url(page["glb_path"]), "logo_url": url(logo) if logo else None, "gallery": gallery, "views": views, "materials": materials,
+            "published_at": page.get("published_at")}
     return JSONResponse(body, headers={"Cache-Control": "public, max-age=30"})
 
 

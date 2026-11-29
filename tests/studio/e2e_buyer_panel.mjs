@@ -54,7 +54,7 @@ await page.click("#bpfPublish");
 await page.waitForSelector("#bpfLive:not([hidden])");
 const sent = await page.evaluate(() => window.__sent[0]);
 const S = ["name", "tagline", "address", "city", "brand", "contact", "show", "setting"];
-check(Object.keys(sent).sort().join() === "scene,settings" && Object.keys(sent.settings).sort().join() === [...S].sort().join(), `only the page's own fields are sent (${Object.keys(sent.settings).join(", ")})`);
+check(Object.keys(sent).sort().join() === "gallery,logo,remove_logo,scene,settings,views" && Object.keys(sent.settings).sort().join() === [...S].sort().join(), `only the page's own fields are sent (${Object.keys(sent.settings).join(", ")})`);
 const a = Object.values(sent.scene.assignments);
 check(a.length >= 1 && a.every(x => x.id === "mt-brick-red" && Object.keys(x).every(k => ["id", "tint", "scale", "rotation", "rough", "offset"].includes(k))), `the materials set in the 3D view go with it (${a.length})`);
 check(sent.scene.light.preset === "golden" && Object.keys(sent.scene.light).every(k => ["preset", "place", "minutes", "day", "exposure", "ground", "apron"].includes(k)) && sent.scene.front?.length === 2,

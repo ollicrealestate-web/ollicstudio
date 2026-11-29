@@ -16,7 +16,7 @@
   <div class="bp-view" id="bpView" aria-label="The building in 3D. Drag to turn it, pinch or scroll to zoom." role="img"></div>
 
   <header class="bp-head">
-    <div class="bp-brand" id="bpBrand"></div>
+    <div class="bp-brand" id="bpBrand"><img id="bpLogo" alt="" hidden><span id="bpBrandName"></span><span class="bp-partner" id="bpPartner"></span></div>
     <h1 class="bp-name" id="bpName"></h1>
     <p class="bp-tag" id="bpTag"></p>
     <p class="bp-where" id="bpWhere"></p>
@@ -27,6 +27,7 @@
     <button type="button" class="bp-btn" id="bpRoomsBtn" aria-controls="bpRooms" aria-expanded="false" hidden>Rooms</button>
     <button type="button" class="bp-btn" id="bpOutBtn" hidden>Outside</button>
     <button type="button" class="bp-btn" id="bpFloorsBtn" aria-controls="bpFloors" aria-expanded="false" hidden>Floors</button>
+    <button type="button" class="bp-btn" id="bpGalleryBtn" aria-controls="bpGallery" aria-expanded="false" hidden>Gallery</button>
     <button type="button" class="bp-btn primary" id="bpContactBtn" aria-controls="bpContact" aria-expanded="false">Contact</button>
   </nav>
 
@@ -47,6 +48,19 @@
       <button type="button" class="bp-btn" id="bpUnitBook">Book an inspection</button>
     </div>
   </section>
+
+  <section class="bp-sheet bp-gallery" id="bpGallery" hidden aria-labelledby="bpGalleryTitle">
+    <div class="bp-sheet-head"><h2 id="bpGalleryTitle">Gallery</h2><button type="button" class="bp-x" data-close="bpGallery" aria-label="Close">×</button></div>
+    <div class="bp-tabs" role="tablist" id="bpGalleryTabs"></div>
+    <div id="bpGalleryBody"></div>
+  </section>
+
+  <div class="bp-lightbox" id="bpLightbox" hidden role="dialog" aria-modal="true" aria-label="Picture">
+    <button type="button" class="bp-x bp-lb-x" id="bpLbClose" aria-label="Close">×</button>
+    <button type="button" class="bp-lb-nav prev" id="bpLbPrev" aria-label="Previous">‹</button>
+    <figure><img id="bpLbImg" alt=""><video id="bpLbVideo" controls playsinline preload="metadata" hidden></video><figcaption id="bpLbCap"></figcaption></figure>
+    <button type="button" class="bp-lb-nav next" id="bpLbNext" aria-label="Next">›</button>
+  </div>
 
   <section class="bp-sheet bp-rooms-sheet" id="bpRooms" hidden aria-labelledby="bpRoomsTitle">
     <div class="bp-sheet-head"><h2 id="bpRoomsTitle">Rooms</h2><button type="button" class="bp-x" data-close="bpRooms" aria-label="Close">×</button></div>
@@ -91,7 +105,9 @@
   <div class="bp-hint" id="bpHint" hidden>Drag to turn · pinch to zoom</div>
 
   <div class="bp-loading" id="bpLoading" role="status" aria-live="polite">
-    <div class="bp-spinner" aria-hidden="true"></div>
+    <img class="bp-load-logo" id="bpLoadLogo" alt="" hidden>
+    <div class="bp-load-name" id="bpLoadName"></div>
+    <div class="bp-progress" aria-hidden="true"><span id="bpLoadBar"></span></div>
     <p id="bpLoadMsg">Opening the building…</p>
   </div>
   <div class="bp-gone" id="bpGone" hidden>

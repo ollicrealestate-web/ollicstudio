@@ -279,6 +279,28 @@ export function createWalk({ viewer, el, onRoom = () => {}, onMove = () => {} })
     finally { busy = false; }
   }
 
+  // ------------------------------------------------------------------ ceilings: each room's own, at its height
+  // (white and plain, as a finished room has, instead of the underside of the floor above in its floor's material)
+  let ceilings = null;
+  function addCeilings() {
+    if (ceilings) return;
+    ceilings = new THREE.Group(); ceilings.name = "ceilings";
+    // a ceiling is lit from below (the room's light bounced off the floor and walls): a soft glow of its own stands in
+    const mat = new THREE.MeshStandardMaterial({ color: "#f3f1ec", roughness: 0.92, metalness: 0, emissive: "#e9e6df", emissiveIntensity: 0.55 });
+    for (const r of rooms) {
+      if (!(r.top > r.floorY + 2)) continue;
+      const pos = r.underside.slice();
+      for (let i = 1; i < pos.length; i += 3) pos[i] = r.top - 0.005;
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.computeVertexNormals();
+      ceilings.add(new THREE.Mesh(g, mat));
+    }
+    e.scene.add(ceilings); viewer.redraw();
+  }
+  function removeCeilings() {
+    if (!ceilings) return;
+    e.scene.remove(ceilings); ceilings.traverse(o => o.geometry?.dispose()); ceilings.children[0]?.material.dispose(); ceilings = null; viewer.redraw();
+  }
+
   // ------------------------------------------------------------------ the mini plan: the floor's rooms, you are here
   const planBox = el("div", { class: "bp-mini", hidden: "" });
   let plan = null, planFloor = null, you = null;
@@ -337,9 +359,10 @@ export function createWalk({ viewer, el, onRoom = () => {}, onMove = () => {} })
     get entrances() { build(); return entrances; },
     planBox,
     roomAt, inside, spotOf, way,
-    enter: async () => { planBox.hidden = false; cancelAnimationFrame(raf); loop(); return enter(); },
+    enter: async () => { planBox.hidden = false; addCeilings(); cancelAnimationFrame(raf); loop(); return enter(); },
+    get ceilings() { return ceilings; },
     go,
     stop() { glide?.stop(); },
-    leave() { glide?.stop(); cancelAnimationFrame(raf); planBox.hidden = true; here = null; viewer.hold(0, 0); },
+    leave() { glide?.stop(); cancelAnimationFrame(raf); planBox.hidden = true; here = null; viewer.hold(0, 0); removeCeilings(); },
   };
 }

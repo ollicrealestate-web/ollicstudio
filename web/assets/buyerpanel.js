@@ -16,7 +16,7 @@ const el = (tag, attrs = {}, ...kids) => {
 const LIGHT_KEYS = ["preset", "place", "minutes", "day", "exposure", "ground", "apron"];
 
 /** root: the panel's element. store: { get(modelId), publish(modelId, body), unpublish(modelId), qr(modelId, origin) }. */
-export function createBuyerPanel({ root, viewer, modelId, projectName, store, toast = () => {} }) {
+export function createBuyerPanel({ root, viewer, modelId, projectName, projectId = () => null, store, toast = () => {} }) {
   const field = (id, label, attrs = {}, hint = null) => el("label", { class: "bpf" }, el("span", {}, label), el("input", { id, ...attrs }), hint && el("small", { class: "hint" }, hint));
   root.replaceChildren(
     el("p", { class: "hint" }, "One link for buyers: your building in 3D, exactly as modelled, with its materials and light, in a simple setting. It opens on any phone without signing in."),
@@ -26,13 +26,23 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
       field("bpfAddress", "Address", { maxlength: "160", placeholder: "Plot 2681, Katampe" }),
       field("bpfCity", "City", { maxlength: "60", placeholder: "Abuja" }),
       field("bpfBrand", "Developer's name (shown on the page)", { maxlength: "60" }),
+      field("bpfPartner", "Partner or agent (optional: shown as \"with ...\")", { maxlength: "60" }),
       el("label", { class: "bpf" }, el("span", {}, "Brand colour"), el("input", { id: "bpfColour", type: "color", value: "#d42127" })),
       field("bpfWa", "WhatsApp number", { maxlength: "24", inputmode: "tel", placeholder: "0815 999 8141" }),
       field("bpfPhone", "Phone number", { maxlength: "24", inputmode: "tel" }),
       field("bpfEmail", "Email", { maxlength: "254", type: "email" }),
       el("label", { class: "bpf" }, el("span", {}, "Setting round the building"),
         el("select", { id: "bpfSetting" }, ...Object.entries(SETTINGS).map(([k, n]) => el("option", { value: k }, n))))),
-    el("p", { class: "hint" }, "The materials, light and front are taken from the 3D view as it is now. Change them there first, then publish or update."),
+    el("fieldset", { class: "bpf-gallery" }, el("legend", {}, "Logo and gallery"),
+      el("div", { class: "bpg-logo" },
+        el("img", { id: "bpfLogoImg", alt: "The logo shown on the page", hidden: true }),
+        el("label", { class: "btn" }, "Choose a logo", el("input", { type: "file", id: "bpfLogo", accept: "image/png,image/jpeg,image/webp", class: "visually-hidden" })),
+        el("button", { type: "button", class: "btn", id: "bpfLogoOff", hidden: true }, "Remove the logo"),
+        el("small", { class: "hint" }, "PNG, JPEG or WebP. Shown at the top of the page and while it opens.")),
+      el("p", { class: "hint" }, "Pictures and films of this project to show in the page's gallery (tick them; they show in this order), and saved camera views buyers can jump to."),
+      el("div", { class: "bpg-list", id: "bpgList" }),
+      el("div", { class: "bpg-views", id: "bpvList" })),
+    el("p", { class: "hint" }, "The materials (your own too), light and front are taken from the 3D view as it is now. Change them there first, then publish or update."),
     el("div", { class: "row" },
       el("button", { type: "button", class: "btn primary", id: "bpfPublish" }, "Publish the page"),
       el("button", { type: "button", class: "btn", id: "bpfUnpublish", hidden: true }, "Unpublish"),
@@ -71,7 +81,7 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
   function fill(s = {}) {
     $("#bpfName").value = s.name || projectName() || "";
     $("#bpfTag").value = s.tagline || ""; $("#bpfAddress").value = s.address || ""; $("#bpfCity").value = s.city || "";
-    $("#bpfBrand").value = s.brand?.name || "OLLIC"; $("#bpfColour").value = s.brand?.colour || "#d42127";
+    $("#bpfBrand").value = s.brand?.name || "OLLIC"; $("#bpfColour").value = s.brand?.colour || "#d42127"; $("#bpfPartner").value = s.brand?.partner || "";
     const c = s.contact || (page ? {} : contactDefaults);
     $("#bpfWa").value = c.whatsapp || ""; $("#bpfPhone").value = c.phone || ""; $("#bpfEmail").value = c.email || "";
     $("#bpfSetting").value = s.setting || "estate";
@@ -155,7 +165,7 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
   function settingsFromForm() {
     const v = id => $(id).value.trim();
     return { name: v("#bpfName"), tagline: v("#bpfTag"), address: v("#bpfAddress"), city: v("#bpfCity"),
-      brand: { name: v("#bpfBrand") || "OLLIC", colour: $("#bpfColour").value },
+      brand: { name: v("#bpfBrand") || "OLLIC", colour: $("#bpfColour").value, partner: v("#bpfPartner") || null },
       contact: { whatsapp: v("#bpfWa") || null, phone: v("#bpfPhone") || null, email: v("#bpfEmail") || null },
       show: { floors: true, walk: true, gallery: true, prices: $("#bpfPrices").checked, availability: $("#bpfAvail").checked }, setting: $("#bpfSetting").value };
   }
@@ -178,8 +188,9 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
     if (bad) { $("#bpfMsg").textContent = bad; return; }
     const b = $("#bpfPublish"); b.disabled = true; $("#bpfMsg").textContent = page?.published ? "Updating the page…" : "Publishing…";
     try {
-      page = (await store.publish(modelId(), { settings: s, scene: scene() })).page;
-      $("#bpfMsg").textContent = "Published. Anyone with the link can open it.";
+      page = (await store.publish(modelId(), { settings: s, scene: scene(), ...galleryBody() })).page;
+      logoNew = null; logoOff = false;
+      $("#bpfMsg").textContent = ["Published. Anyone with the link can open it.", ...(page.notes || [])].join(" ");
       await showLive(); await loadLeads();
     } catch (err) { $("#bpfMsg").textContent = err.message || "The page could not be published."; }
     finally { b.disabled = false; }
@@ -193,6 +204,60 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
     } catch (err) { $("#bpfMsg").textContent = err.message || "The page could not be unpublished."; }
     finally { b.disabled = false; }
   };
+  // ---------------------------------------------------------------- logo and gallery
+  let logoNew = null, logoOff = false, outputs = [], savedViews = [];
+  /** A logo as the page shows it: redrawn at most 512 px as a PNG (the server checks and redraws it again). */
+  function readLogo(file) {
+    return new Promise((res, rej) => {
+      if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { rej(new Error("The logo must be a PNG, JPEG or WebP picture.")); return; }
+      if (file.size > 8 * 1024 * 1024) { rej(new Error("The logo picture is larger than 8 MB.")); return; }
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const k = Math.min(1, 512 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        res(c.toDataURL("image/png"));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("The logo picture could not be read.")); };
+      img.src = url;
+    });
+  }
+  function showLogo(src) { $("#bpfLogoImg").hidden = !src; if (src) $("#bpfLogoImg").src = src; else $("#bpfLogoImg").removeAttribute("src"); $("#bpfLogoOff").hidden = !src; }
+  $("#bpfLogo").onchange = async e => {
+    const f = e.target.files?.[0]; e.target.value = "";
+    if (!f) return;
+    try { logoNew = await readLogo(f); logoOff = false; showLogo(logoNew); $("#bpfMsg").textContent = "The new logo shows when you publish or update the page."; }
+    catch (err) { $("#bpfMsg").textContent = err.message; }
+  };
+  $("#bpfLogoOff").onclick = () => { logoNew = null; logoOff = true; showLogo(null); $("#bpfMsg").textContent = "The logo is removed when you update the page."; };
+  async function loadGallery() {
+    const picked = page?.gallery || [], pid = projectId();
+    outputs = [];
+    try {
+      const [o, v] = await Promise.all([pid && store.outputs ? store.outputs(pid) : { images: [] }, pid && store.videos ? store.videos(pid) : []]);
+      outputs = [...(o.images || []).filter(x => x.url).map(x => ({ kind: "render", id: x.id, url: x.url, name: x.label || "Render" })),
+        ...(v || []).filter(x => x.url).map(x => ({ kind: "film", id: x.id, url: x.url, name: x.title || "Film" }))];
+    } catch { outputs = []; }
+    // the ones already on the page first, in their order
+    const at = x => { const i = picked.findIndex(p => p.kind === x.kind && p.id === x.id); return i < 0 ? 1e6 : i; };
+    outputs.sort((a, b) => at(a) - at(b));
+    $("#bpgList").replaceChildren(...(outputs.length ? outputs.map(x => el("label", { class: "bpg-item", "data-kind": x.kind, "data-id": x.id },
+      el("input", { type: "checkbox", checked: at(x) < 1e6 }),
+      x.kind === "film" ? el("video", { src: x.url, muted: true, preload: "metadata", playsinline: true }) : el("img", { src: x.url, alt: "", loading: "lazy" }),
+      el("span", {}, `${x.kind === "film" ? "Film: " : ""}${x.name}`))) : [el("p", { class: "hint" }, "No renders or films of this project yet: make some in Render or Walkthrough, then come back.")]));
+    try { savedViews = (store.cameras ? (await store.cameras(modelId())).views : []) || []; } catch { savedViews = []; }
+    const onPage = new Set((page?.views || []).map(x => x.name));
+    $("#bpvList").replaceChildren(...(savedViews.length ? [el("span", { class: "hint" }, "Views:"), ...savedViews.map((x, i) => el("label", { class: "bpf-inline", "data-view": String(i) },
+      el("input", { type: "checkbox", checked: onPage.has(x.name) }), " ", x.name))] : [el("span", { class: "hint" }, "No saved camera views yet (save them in Camera settings).")]));
+    showLogo(page?.logo_url || null);
+  }
+  function galleryBody() {
+    const gallery = [...$("#bpgList").querySelectorAll(".bpg-item")].filter(l => l.querySelector("input").checked).map(l => ({ kind: l.dataset.kind, id: l.dataset.id }));
+    const views = [...$("#bpvList").querySelectorAll("[data-view]")].filter(l => l.querySelector("input").checked).map(l => savedViews[+l.dataset.view])
+      .filter(x => x?.pose).map(x => ({ name: x.name.slice(0, 80), pose: { position: x.pose.position, target: x.pose.target, fov: Math.min(119, Math.max(6, x.pose.fov || 45)) } }));
+    return { gallery, views, logo: logoNew, remove_logo: logoOff && !logoNew };
+  }
+
   // ---------------------------------------------------------------- buyers' requests and the page's numbers
   const LEAD_STATUS = { new: "New", contacted: "Contacted", visited: "Visited", closed: "Closed" };
   let leads = [];
@@ -270,7 +335,9 @@ export function createBuyerPanel({ root, viewer, modelId, projectName, store, to
       page = null; $("#bpfMsg").textContent = "";
       try { page = (await store.get(modelId())).page; } catch (err) { $("#bpfMsg").textContent = err.message || ""; }
       fill(page?.settings || {});
+      logoNew = null; logoOff = false;
       await showLive();
+      await loadGallery();
       try { units = (await store.getUnits(modelId())).units || []; } catch { units = []; }
       setDirty(false); drawUnits();
       await loadLeads();

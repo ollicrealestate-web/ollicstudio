@@ -768,3 +768,17 @@ tr:last-child td { border-bottom: 0; }
 .bpl-table tr.is-new td:first-child { box-shadow: inset 3px 0 0 #d42127; }
 .bpl-reach a { display: block; white-space: nowrap; }
 .bpl-message { max-width: 28ch; white-space: pre-wrap; }
+
+/* Buyer page panel: logo and gallery */
+.bpf-gallery { margin-top: 12px; }
+.bpg-logo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.bpg-logo img { height: 44px; max-width: 160px; object-fit: contain; background: repeating-conic-gradient(#0000 0 25%, #8882 0 50%) 0 0 / 12px 12px; border-radius: 6px; padding: 4px; }
+.bpg-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.bpg-item { position: relative; display: grid; gap: 4px; font-size: 0.82rem; cursor: pointer; }
+.bpg-item img, .bpg-item video { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 8px; border: 2px solid transparent; background: #0002; }
+.bpg-item:has(input:checked) img, .bpg-item:has(input:checked) video { border-color: #d42127; }
+.bpg-item input { position: absolute; top: 6px; left: 6px; width: 18px; height: 18px; }
+.bpg-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bpg-views { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 8px; }
+.bpg-logo .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.bpg-logo label.btn:focus-within { outline: 3px solid #d42127; outline-offset: 2px; }

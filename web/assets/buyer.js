@@ -6,6 +6,7 @@ import { buildSetting } from "./setting.js";
 import { createFloors, STATUS_COLOUR } from "./buyerfloors.js";
 import { naira, STATUSES } from "./units.js";
 import { createWalk } from "./buyerwalk.js";
+import { registerMaterial } from "./materials/look.js";
 
 const $ = s => document.querySelector(s);
 const api = (window.OLLIC_CONFIG?.apiUrl || "").replace(/\/$/, "");
@@ -35,7 +36,9 @@ function gone() {
 function fillPage(s) {
   document.title = s.name + (s.city ? ` · ${s.city}` : "");
   document.documentElement.style.setProperty("--brand", s.brand?.colour || "#d42127");
-  $("#bpBrand").textContent = s.brand?.name || "";
+  $("#bpBrandName").textContent = s.brand?.name || "";
+  $("#bpPartner").textContent = s.brand?.partner || "";
+  $("#bpLoadName").textContent = s.name || "";
   $("#bpName").textContent = s.name;
   $("#bpTag").textContent = s.tagline || "";
   $("#bpWhere").textContent = [s.address, s.city].filter(Boolean).join(", ");
@@ -56,11 +59,87 @@ function sheet(id, open) {
   const p = document.getElementById(id), btn = document.querySelector(`[aria-controls="${id}"]`);
   p.hidden = !open; btn?.setAttribute("aria-expanded", String(open));
   // a tall sheet on a phone: the page's title steps aside rather than show half-covered behind it
-  $("#bp").classList.toggle("sheet-tall", [...document.querySelectorAll(".bp-sheet:not([hidden])")].some(x => ["bpBook", "bpUnit", "bpRooms"].includes(x.id)));
+  $("#bp").classList.toggle("sheet-tall", [...document.querySelectorAll(".bp-sheet:not([hidden])")].some(x => ["bpBook", "bpUnit", "bpRooms", "bpGallery"].includes(x.id)));
 }
 $("#bpContactBtn").onclick = () => sheet("bpContact", $("#bpContact").hidden);
 $("#bpRoomsBtn").onclick = () => { const open = $("#bpRooms").hidden; sheet("bpRooms", open); if (open) drawRoomList(); };
 $("#bpFloorsBtn").onclick = () => { const open = $("#bpFloors").hidden; sheet("bpFloors", open); if (open) drawFloorList(); };
+
+// ---------------------------------------------------------------- the logo, and the model with how much has arrived
+function showLogo(url) {
+  if (!url) return;
+  for (const [id, cls] of [["#bpLogo", "has-logo"], ["#bpLoadLogo", null]]) {
+    const img = $(id); img.alt = `${state.data?.settings?.brand?.name || ""} logo`; img.src = url; img.hidden = false;
+    if (cls) { $("#bpBrand").classList.add(cls); img.onerror = () => { img.hidden = true; $("#bpBrand").classList.remove(cls); }; }
+    else img.onerror = () => { img.hidden = true; };
+  }
+}
+/** The model file, showing how much has arrived (a phone on a slow line sees it moving). Returns a link to it. */
+async function fetchModel(url) {
+  const bar = $("#bpLoadBar"), r = await fetch(url);
+  if (!r.ok) throw new Error("The building's file could not be loaded.");
+  const total = +r.headers.get("content-length") || 0;
+  if (!r.body || !total) { const b = await r.blob(); bar.style.width = "100%"; return URL.createObjectURL(b); }
+  const reader = r.body.getReader(), parts = []; let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    bar.style.width = `${Math.max(6, Math.min(100, (got / total) * 100)).toFixed(0)}%`;
+    $("#bpLoadMsg").textContent = `Loading the building in 3D… ${Math.min(100, Math.round((got / total) * 100))}%`;
+  }
+  return URL.createObjectURL(new Blob(parts, { type: "model/gltf-binary" }));
+}
+
+// ---------------------------------------------------------------- gallery: pictures, films, views
+let galleryTab = null, lb = { list: [], i: 0 };
+function galleryTabs() {
+  const d = state.data || {}, pics = (d.gallery || []).filter(g => g.kind === "render"), films = (d.gallery || []).filter(g => g.kind === "film");
+  return [["pictures", "Pictures", pics], ["films", "Films", films], ["views", "Views", d.views || []]].filter(t => t[2].length);
+}
+function drawGallery(tab) {
+  const tabs = galleryTabs(); if (!tabs.length) return;
+  galleryTab = tabs.some(t => t[0] === tab) ? tab : tabs[0][0];
+  $("#bpGalleryTabs").replaceChildren(...tabs.map(([k, name, list]) => {
+    const b = el("button", { type: "button", role: "tab", "aria-selected": String(k === galleryTab), "data-tab": k }, `${name} (${list.length})`);
+    b.onclick = () => drawGallery(k);
+    return b;
+  }));
+  const [, , list] = tabs.find(t => t[0] === galleryTab);
+  if (galleryTab === "views") {
+    $("#bpGalleryBody").replaceChildren(el("div", { class: "bp-view-list" }, ...list.map(v => {
+      const b = el("button", { type: "button" }, v.name);
+      b.onclick = () => { sheet("bpGallery", false); if (state.viewer.mode === "walk") leaveBuilding(); stopTurning(); state.floors?.show(null); state.viewer.showPose(v.pose); };
+      return b;
+    })));
+    return;
+  }
+  $("#bpGalleryBody").replaceChildren(el("div", { class: "bp-grid" }, ...list.map((g, i) => {
+    const b = el("button", { type: "button", "aria-label": g.kind === "film" ? `Play the film ${g.title || ""}` : `Open picture ${i + 1}${g.label ? `: ${g.label}` : ""}` },
+      g.kind === "film" ? el("video", { src: g.url + "#t=0.5", muted: "", playsinline: "", preload: "metadata" }) : el("img", { src: g.url, alt: "", loading: "lazy", decoding: "async" }),
+      g.kind === "film" ? el("span", { class: "play" }, `▶ ${g.duration ? `${Math.round(g.duration)} s` : "Play"}`) : null);
+    b.onclick = () => openLightbox(list, i);
+    return b;
+  })));
+}
+function openLightbox(list, i) {
+  lb = { list, i: (i + list.length) % list.length };
+  const g = lb.list[lb.i], film = g.kind === "film", img = $("#bpLbImg"), vid = $("#bpLbVideo");
+  img.hidden = film; vid.hidden = !film;
+  if (film) { img.removeAttribute("src"); vid.src = g.url; } else { vid.pause(); vid.removeAttribute("src"); img.src = g.url; img.alt = g.label || "A picture of the building"; }
+  $("#bpLbCap").textContent = [g.title, g.label].filter(Boolean).join(" · ");
+  $("#bpLbPrev").hidden = $("#bpLbNext").hidden = list.length < 2;
+  $("#bpLightbox").hidden = false; $("#bpLbClose").focus();
+}
+function closeLightbox() { $("#bpLbVideo").pause(); $("#bpLightbox").hidden = true; }
+$("#bpLbClose").onclick = closeLightbox;
+$("#bpLbPrev").onclick = () => openLightbox(lb.list, lb.i - 1);
+$("#bpLbNext").onclick = () => openLightbox(lb.list, lb.i + 1);
+document.addEventListener("keydown", e => {
+  if ($("#bpLightbox").hidden) return;
+  if (e.key === "Escape") { e.preventDefault(); closeLightbox(); } else if (e.key === "ArrowLeft") openLightbox(lb.list, lb.i - 1); else if (e.key === "ArrowRight") openLightbox(lb.list, lb.i + 1);
+});
+$("#bpGalleryBtn").onclick = () => { const open = $("#bpGallery").hidden; sheet("bpGallery", open); if (open) drawGallery(galleryTab); };
 
 // ---------------------------------------------------------------- floors and units
 function drawFloorList() {
@@ -232,7 +311,7 @@ async function refresh() {
 }
 state.refresh = refresh;
 document.addEventListener("click", e => { const x = e.target.closest("[data-close]"); if (x) sheet(x.dataset.close, false); });
-document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".bp-sheet:not([hidden])").forEach(p => sheet(p.id, false)); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented && $("#bpLightbox").hidden) document.querySelectorAll(".bp-sheet:not([hidden])").forEach(p => sheet(p.id, false)); });
 
 /** The first view: a raised three-quarter view of the front-right corner, the whole building in sight. */
 export function firstView(v) {
@@ -255,8 +334,14 @@ async function start() {
   fillPage(data.settings || {});
   $("#bpLoadMsg").textContent = "Loading the building in 3D…";
 
+  showLogo(data.logo_url);
   const v = state.viewer = createViewer($("#bpView"), { readOnly: true });
-  await v.load(data.model_url);
+  const file = await fetchModel(data.model_url);
+  $("#bpLoadMsg").textContent = "Setting up the view…";
+  await v.load(file);
+  URL.revokeObjectURL(file);
+  // the owner's own materials (made from their photos), before the materials are put on
+  for (const m of data.materials || []) if (m.urls?.color) registerMaterial({ id: m.id, name: m.name, cls: m.cls, size: m.size, sizeV: m.sizeV, color: m.plain, rough: m.rough, metal: m.metal, urls: m.urls });
   const scene = data.scene || {};
   if (scene.assignments && Object.keys(scene.assignments).length) v.setAssignments(scene.assignments);
   if (scene.front?.length === 2) v.setFront(scene.front, "you");
@@ -291,6 +376,7 @@ async function start() {
   setInterval(refresh, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
+  $("#bpGalleryBtn").hidden = show.gallery === false || !galleryTabs().length;
   $("#bpLoading").hidden = true; $("#bpBar").hidden = false; $("#bpHint").hidden = false;
   setTimeout(() => { $("#bpHint").hidden = true; }, 6000);
   state.ready = true;

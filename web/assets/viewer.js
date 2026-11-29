@@ -1351,6 +1351,8 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
   /** Shows a pose in the live view (for previewing a path). */
   function showPose(p) {
     if (mode === "walk") leaveWalk();
+    // any turn still easing out (a drag, the slow turn) is spent first, so the view lands exactly where it was saved
+    { const d = controls.enableDamping; controls.enableDamping = false; controls.update(); controls.enableDamping = d; }
     camera.up.set(0, 1, 0); if (p.up) camera.up.fromArray(p.up);
     camera.position.fromArray(p.position); controls.target.fromArray(p.target);
     pic = p.aspect ? { aspect: p.aspect, v: p.fov, shift: p.shift || [0, 0] } : null;

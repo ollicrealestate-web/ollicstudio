@@ -210,3 +210,97 @@ def test_the_pages_numbers(client, repo, storage, alice, bob):
     assert n["totals"]["view"] == 3 and n["totals"]["enter"] == 1 and n["totals"]["whatsapp"] == 1 and n["totals"]["lead"] == 1 and len(n["days"]) == 7
     assert n["days"][-1]["view"] == 3
     assert client.get(f"/api/models/{mid}/buyer-page/numbers", headers=bob["headers"]).status_code == 404
+
+
+# ---------------------------------------------------------------- phase 5: gallery, logo, views, the owner's own materials
+def _png(w=40, h=20, colour=(212, 33, 39, 255)):
+    import io
+    from PIL import Image
+    buf = io.BytesIO(); Image.new("RGBA", (w, h), colour).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _data_url(data, kind="png"):
+    import base64
+    return f"data:image/{kind};base64," + base64.b64encode(data).decode()
+
+
+def _render(repo, storage, user, pid, label="AI concept — not to scale"):
+    owner = type("U", (), {"id": user["id"]})()
+    rid = str(uuid.uuid4()); path = f"{user['id']}/{pid}/{rid}.jpg"
+    storage.upload(owner, path, b"\xff\xd8\xff render", "image/jpeg", bucket="renders")
+    repo.create_rendered_image(owner, {"id": rid, "project_id": pid, "kind": "concept", "label": label, "storage_path": path, "prompt": "secret prompt words",
+                                       "options": {}, "model": "m", "width": 1536, "height": 1024})
+    return rid
+
+
+def _film(repo, storage, user, pid):
+    owner = type("U", (), {"id": user["id"]})()
+    vid = str(uuid.uuid4()); path = f"{user['id']}/{pid}/{vid}.mp4"
+    storage.upload(owner, path, b"\x00\x00\x00\x18ftypmp42 film", "video/mp4", bucket="videos")
+    repo.create_video(owner, {"id": vid, "project_id": pid, "storage_path": path, "title": "Walk through Flat 1A", "format": "16:9", "width": 1920, "height": 1080,
+                              "fps": 30, "duration_s": 12.5, "items": []})
+    return vid
+
+
+def test_gallery_logo_views_and_own_materials(client, repo, storage, alice, bob):
+    pid, mid = _model(client, repo, storage, alice)
+    owner = type("U", (), {"id": alice["id"]})()
+    rid, vid = _render(repo, storage, alice, pid), _film(repo, storage, alice, pid)
+    # one of Alice's own materials (from her photos), used on a wall
+    m = repo.create_user_material(owner, {"name": "Katampe stone", "cls": "stone", "settings": {"size": 0.6, "rough": 0.7, "plain": "#b8a890"},
+                                          "maps": {"color": f"{alice['id']}/x/color.jpg", "normal": f"{alice['id']}/x/normal.png", "original": f"{alice['id']}/x/original.jpg"}})
+    for k, kind in (("color.jpg", "image/jpeg"), ("normal.png", "image/png"), ("original.jpg", "image/jpeg")):
+        storage.upload(owner, f"{alice['id']}/x/{k}", b"pic " + k.encode(), kind, bucket="user-materials")
+    scene = {**SCENE, "assignments": {**SCENE["assignments"], "wall#0": {"id": f"my-{m['id']}", "scale": 1.0}}}
+    view = {"name": "Front at dusk", "pose": {"position": [12, 3, 18], "target": [0, 1.5, 0], "fov": 50}}
+    body = {"settings": {**SETTINGS, "brand": {"name": "OLLIC", "colour": "#d42127", "partner": "Katampe Homes"}}, "scene": scene,
+            "gallery": [{"kind": "render", "id": rid}, {"kind": "film", "id": vid}], "views": [view], "logo": _data_url(_png(1200, 600))}
+    r = client.post(f"/api/models/{mid}/buyer-page", json=body, headers=alice["headers"])
+    assert r.status_code == 200, r.text
+    own = r.json()["page"]
+    assert own["has_logo"] and own["logo_url"] and own["gallery"] == [{"kind": "render", "id": rid}, {"kind": "film", "id": vid}] and own["views"][0]["name"] == "Front at dusk"
+    slug = own["slug"]
+    pub = client.get(f"/api/public/buyer/{slug}").json()
+    files = storage.buckets["buyer-pages"]
+    # the logo: redrawn as a PNG, at most 512 px
+    import io
+    from PIL import Image
+    logo_path = pub["logo_url"].split("/buyer-pages/")[1]
+    im = Image.open(io.BytesIO(files[logo_path][0]))
+    assert im.format == "PNG" and max(im.size) == 512 and pub["settings"]["brand"] == {"name": "OLLIC", "colour": "#d42127", "partner": "Katampe Homes"}
+    # the gallery: the render with its label, the film with its title; copied into the page's own folder
+    g = pub["gallery"]
+    assert [x["kind"] for x in g] == ["render", "film"] and g[0]["label"] == "AI concept — not to scale" and g[1]["title"] == "Walk through Flat 1A" and g[1]["duration"] == 12.5
+    assert all(x["url"].startswith(f"https://example.supabase.co/storage/v1/object/public/buyer-pages/{slug}/") for x in g)
+    assert files[g[1]["url"].split("/buyer-pages/")[1]] == (b"\x00\x00\x00\x18ftypmp42 film", "video/mp4")
+    # views, and her own material: its pictures (not the original photo) copied, so buyers see it too
+    assert pub["views"] == [view]
+    mat = pub["materials"][0]
+    assert mat["id"] == f"my-{m['id']}" and mat["name"] == "Katampe stone" and set(mat["urls"]) == {"color", "normal"} and mat["size"] == 0.6
+    text = client.get(f"/api/public/buyer/{slug}").text
+    for secret in (alice["id"], pid, "secret prompt", "original", "assets", "sign?token"):
+        assert secret not in text, secret
+    # only her own renders and films, of this project
+    _, other = _model(client, repo, storage, bob)
+    bob_render = _render(repo, storage, bob, repo.models[other]["project_id"])
+    bad = client.post(f"/api/models/{mid}/buyer-page", json={**body, "logo": None, "gallery": [{"kind": "render", "id": bob_render}]}, headers=alice["headers"])
+    assert bad.status_code == 422
+    assert client.get(f"/api/public/buyer/{slug}").json() == pub                                # a refused publish leaves the page as it was
+    assert client.post(f"/api/models/{mid}/buyer-page", json={**body, "logo": "data:image/svg+xml;base64,PHN2Zz4="}, headers=alice["headers"]).status_code == 422
+    assert client.post(f"/api/models/{mid}/buyer-page", json={**body, "logo": _data_url(b"not a picture")}, headers=alice["headers"]).status_code == 422
+    # updating without a new logo keeps it; the old public copies are removed, the new ones are there
+    before = set(files)
+    r2 = client.post(f"/api/models/{mid}/buyer-page", json={**body, "logo": None, "gallery": [{"kind": "render", "id": rid}]}, headers=alice["headers"])
+    assert r2.status_code == 200 and r2.json()["page"]["has_logo"]
+    pub2 = client.get(f"/api/public/buyer/{slug}").json()
+    assert pub2["logo_url"] and len(pub2["gallery"]) == 1 and not (before & set(files)) and all(k.startswith(slug + "/") for k in files)
+    # unpublish: every public file goes; publishing again (no new logo sent) brings them all back
+    client.delete(f"/api/models/{mid}/buyer-page", headers=alice["headers"])
+    assert not files
+    r3 = client.post(f"/api/models/{mid}/buyer-page", json={**body, "logo": None}, headers=alice["headers"])
+    pub3 = client.get(f"/api/public/buyer/{slug}").json()
+    assert r3.status_code == 200 and pub3["logo_url"] and len(pub3["gallery"]) == 2 and len(pub3["materials"]) == 1
+    # removing the logo
+    client.post(f"/api/models/{mid}/buyer-page", json={**body, "logo": None, "remove_logo": True}, headers=alice["headers"])
+    assert client.get(f"/api/public/buyer/{slug}").json()["logo_url"] is None
