@@ -41,6 +41,8 @@ export const api = {
   getBuyerPage: modelId => request("GET", `/models/${modelId}/buyer-page`),
   publishBuyerPage: (modelId, body) => request("POST", `/models/${modelId}/buyer-page`, body),
   unpublishBuyerPage: modelId => request("DELETE", `/models/${modelId}/buyer-page`),
+  getUnits: modelId => request("GET", `/models/${modelId}/units`),
+  putUnits: (modelId, units) => request("PUT", `/models/${modelId}/units`, { units }),
   buyerPageQr: (modelId, origin) => requestText(`/models/${modelId}/buyer-page/qr.svg?origin=${encodeURIComponent(origin)}`),
   // realistic materials: what each part of a model shows (what the user changed), favourites and recently used
   getModelMaterials: modelId => request("GET", `/models/${modelId}/materials`),

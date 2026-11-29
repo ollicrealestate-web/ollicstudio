@@ -89,6 +89,8 @@ class Repository(Protocol):
     def put_buyer_page(self, user: CurrentUser, model_id: str, record: dict) -> dict: ...
     def update_buyer_page(self, user: CurrentUser, model_id: str, fields: dict) -> dict | None: ...
     def public_buyer_page(self, slug: str) -> dict | None: ...
+    def get_model_units(self, user: CurrentUser, model_id: str) -> dict | None: ...
+    def put_model_units(self, user: CurrentUser, model_id: str, units: list) -> dict: ...
 
 
 class FileStorage(Protocol):
@@ -196,6 +198,15 @@ class SupabaseRepository:
     def update_buyer_page(self, user, model_id, fields):
         rows = self._call("PATCH", "/buyer_pages", user, params={"model_id": _eq(model_id), "owner_id": _eq(user.id)}, json=fields, prefer="return=representation")
         return rows[0] if rows else None
+
+    def get_model_units(self, user, model_id):
+        rows = self._call("GET", "/model_units", user, params={"select": "*", "model_id": _eq(model_id), "owner_id": _eq(user.id)})
+        return rows[0] if rows else None
+
+    def put_model_units(self, user, model_id, units):
+        rows = self._call("POST", "/model_units", user, params={"on_conflict": "model_id"}, json={"model_id": model_id, "owner_id": user.id, "units": units},
+                          prefer="resolution=merge-duplicates,return=representation")
+        return rows[0]
 
     def public_buyer_page(self, slug):
         """A published page's content, read by anyone (no sign-in): through the database's own public function, which

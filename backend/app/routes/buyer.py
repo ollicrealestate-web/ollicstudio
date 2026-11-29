@@ -132,6 +132,50 @@ class PublishIn(_Strict):
     scene: Scene = Scene()
 
 
+class Unit(_Strict):
+    id: str = Field(..., min_length=1, max_length=60, pattern=r"^[A-Za-z0-9_-]+$")
+    name: str = Field(..., min_length=1, max_length=60)
+    floor: str | None = Field(None, max_length=200)
+    bedrooms: int = Field(0, ge=0, le=20)
+    area: float = Field(0, ge=0, le=100000)
+    price: float | None = Field(None, ge=0, le=1e13)
+    status: Literal["available", "reserved", "sold"] = "available"
+    spaces: list[str] = Field(default_factory=list, max_length=300)
+
+    @field_validator("spaces")
+    @classmethod
+    def _sp(cls, v):
+        if any(not isinstance(x, str) or len(x) > 64 for x in v):
+            raise ValueError("a room is not readable")
+        return v
+
+
+class UnitsIn(_Strict):
+    units: list[Unit] = Field(default_factory=list, max_length=500)
+
+    @field_validator("units")
+    @classmethod
+    def _unique(cls, v):
+        if len({u.id for u in v}) != len(v):
+            raise ValueError("two units have the same id")
+        return v
+
+
+@router.get("/models/{model_id}/units")
+def get_units(model_id: uuid.UUID, request: Request, user: CurrentUser = Depends(get_current_user)):
+    _own_model(request, user, model_id)
+    row = _repo(request).get_model_units(user, str(model_id))
+    return {"units": (row or {}).get("units") or [], "updated_at": (row or {}).get("updated_at")}
+
+
+@router.put("/models/{model_id}/units")
+def put_units(model_id: uuid.UUID, body: UnitsIn, request: Request, user: CurrentUser = Depends(get_current_user)):
+    """The flats with their floor, bedrooms, size, price and status. A published page shows changes within a minute."""
+    _own_model(request, user, model_id)
+    row = _repo(request).put_model_units(user, str(model_id), [u.model_dump() for u in body.units])
+    return {"units": row.get("units") or [], "updated_at": row.get("updated_at")}
+
+
 def _new_slug(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-") or "building"
     return f"{base}-{''.join(secrets.choice(_ALPHABET) for _ in range(10))}"
@@ -214,7 +258,7 @@ def public_page(slug: str, request: Request):
     if not page or not page.get("glb_path"):
         return JSONResponse({"detail": "This page is no longer available."}, status_code=404, headers={"Cache-Control": "no-store"})
     settings = request.app.state.settings
-    body = {"slug": page["slug"], "settings": page.get("settings") or {}, "scene": page.get("scene") or {},
+    body = {"slug": page["slug"], "settings": page.get("settings") or {}, "scene": page.get("scene") or {}, "units": page.get("units") or [],
             "model_url": request.app.state.storage.public_url(page["glb_path"], settings.buyer_bucket), "published_at": page.get("published_at")}
     return JSONResponse(body, headers={"Cache-Control": "public, max-age=30"})
 

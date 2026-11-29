@@ -101,3 +101,33 @@ def test_the_page_address_serves_the_buyer_page(settings, repo, storage):
     r = c.get("/p/ollic-apartments-abcdefgh2k")
     assert r.status_code == 200 and "text/html" in r.headers["content-type"] and "buyer.js" in r.text
     assert c.get("/app.html").status_code == 200      # the rest of the site is unchanged
+
+
+UNITS = [{"id": "u-flat-1a", "name": "Flat 1A", "floor": "Level 1", "bedrooms": 2, "area": 98.5, "price": 85000000, "status": "available", "spaces": ["0a", "0b"]},
+         {"id": "u-flat-1b", "name": "Flat 1B", "floor": "Level 1", "bedrooms": 1, "area": 60, "price": 55000000, "status": "reserved", "spaces": ["0c"]}]
+
+
+def test_units_are_the_owners_and_show_live_on_the_page(client, repo, storage, alice, bob):
+    pid, mid = _model(client, repo, storage, alice)
+    assert client.get(f"/api/models/{mid}/units", headers=alice["headers"]).json()["units"] == []
+    r = client.put(f"/api/models/{mid}/units", json={"units": UNITS}, headers=alice["headers"])
+    assert r.status_code == 200, r.text and len(r.json()["units"]) == 2
+    assert client.get(f"/api/models/{mid}/units", headers=bob["headers"]).status_code == 404
+    assert client.put(f"/api/models/{mid}/units", json={"units": UNITS}, headers=bob["headers"]).status_code == 404
+    slug = client.post(f"/api/models/{mid}/buyer-page", json={"settings": SETTINGS, "scene": SCENE}, headers=alice["headers"]).json()["page"]["slug"]
+    units = client.get(f"/api/public/buyer/{slug}").json()["units"]
+    # the page shows availability but not prices (as set: show.prices is off)
+    assert [(u["name"], u["status"], u["bedrooms"], u["area"]) for u in units] == [("Flat 1A", "available", 2, 98.5), ("Flat 1B", "reserved", 1, 60)]
+    assert all("price" not in u for u in units)
+    # sold in the Studio: the open page sees it on its next read, without publishing again
+    client.put(f"/api/models/{mid}/units", json={"units": [{**UNITS[0], "status": "sold"}, UNITS[1]]}, headers=alice["headers"])
+    assert client.get(f"/api/public/buyer/{slug}").json()["units"][0]["status"] == "sold"
+    # prices shown when the owner says so
+    client.post(f"/api/models/{mid}/buyer-page", json={"settings": {**SETTINGS, "show": {"prices": True}}, "scene": SCENE}, headers=alice["headers"])
+    assert client.get(f"/api/public/buyer/{slug}").json()["units"][1]["price"] == 55000000
+
+
+def test_bad_units_are_refused(client, repo, storage, alice):
+    pid, mid = _model(client, repo, storage, alice)
+    for bad in ([{**UNITS[0], "status": "let"}], [{**UNITS[0], "bedrooms": -1}], [{**UNITS[0], "owner": "x"}], [UNITS[0], UNITS[0]], [{**UNITS[0], "id": "a b"}]):
+        assert client.put(f"/api/models/{mid}/units", json={"units": bad}, headers=alice["headers"]).status_code == 422, bad

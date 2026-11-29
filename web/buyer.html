@@ -23,8 +23,26 @@
   </header>
 
   <nav class="bp-bar" id="bpBar" aria-label="Explore the building" hidden>
+    <button type="button" class="bp-btn" id="bpFloorsBtn" aria-controls="bpFloors" aria-expanded="false" hidden>Floors</button>
     <button type="button" class="bp-btn primary" id="bpContactBtn" aria-controls="bpContact" aria-expanded="false">Contact</button>
   </nav>
+
+  <section class="bp-sheet bp-floors" id="bpFloors" hidden aria-labelledby="bpFloorsTitle">
+    <div class="bp-sheet-head"><h2 id="bpFloorsTitle">Floors</h2><button type="button" class="bp-x" data-close="bpFloors" aria-label="Close">×</button></div>
+    <ol class="bp-floor-list" id="bpFloorList"></ol>
+    <div class="bp-legend" id="bpLegend" aria-hidden="true"><span class="s-available">Available</span><span class="s-reserved">Reserved</span><span class="s-sold">Sold</span></div>
+    <button type="button" class="bp-btn" id="bpAllFloors" hidden>See the whole building</button>
+  </section>
+
+  <section class="bp-sheet bp-unit" id="bpUnit" hidden aria-labelledby="bpUnitName">
+    <div class="bp-sheet-head"><h2 id="bpUnitName"></h2><button type="button" class="bp-x" data-close="bpUnit" aria-label="Close">×</button></div>
+    <p class="bp-unit-facts" id="bpUnitFacts"></p>
+    <div class="bp-plan" id="bpUnitPlan"></div>
+    <ul class="bp-rooms" id="bpUnitRooms"></ul>
+    <div class="bp-unit-acts">
+      <a class="bp-btn primary" id="bpUnitAsk" target="_blank" rel="noopener">Ask about this unit</a>
+    </div>
+  </section>
 
   <section class="bp-sheet" id="bpContact" hidden aria-labelledby="bpContactTitle">
     <div class="bp-sheet-head"><h2 id="bpContactTitle">Talk to us</h2><button type="button" class="bp-x" data-close="bpContact" aria-label="Close">×</button></div>

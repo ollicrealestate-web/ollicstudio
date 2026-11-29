@@ -587,7 +587,8 @@ $("#buyerBtn").onclick = async () => {
   if (!buyerPanel) {
     const { createBuyerPanel } = await import("./buyerpanel.js");
     buyerPanel = createBuyerPanel({ root: p, viewer: () => viewer, modelId: () => viewerModelId, projectName: () => current?.name, toast,
-      store: { get: id => api.getBuyerPage(id), publish: (id, body) => api.publishBuyerPage(id, body), unpublish: id => api.unpublishBuyerPage(id), qr: (id, origin) => api.buyerPageQr(id, origin) } });
+      store: { get: id => api.getBuyerPage(id), publish: (id, body) => api.publishBuyerPage(id, body), unpublish: id => api.unpublishBuyerPage(id), qr: (id, origin) => api.buyerPageQr(id, origin),
+        getUnits: id => api.getUnits(id), putUnits: (id, units) => api.putUnits(id, units) } });
   }
   if (!viewerModelId) { toast("Open the 3D model first."); return; }
   await buyerPanel.load();

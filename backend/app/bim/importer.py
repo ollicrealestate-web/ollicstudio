@@ -214,6 +214,7 @@ def import_ifc(data: bytes | str, progress=lambda stage: None) -> ImportResult:
             "global_id": p.GlobalId, "ifc_type": p.is_a(), "name": (p.Name or "")[:200] or None, "family": family_of(p), "_materials": mat_names,
             "storey": (storey.Name if storey is not None and storey.is_a("IfcBuildingStorey") else None),
             "has_geometry": p.GlobalId in with_geometry, "properties": props,
+            **(_space_extras(p) if p.is_a("IfcSpace") else {}),
         })
     kinds = {}
     for p in products:  # e.g. BASESLAB, ROOF, STRIP_FOOTING: tells the construction animation what a slab is
@@ -223,8 +224,8 @@ def import_ifc(data: bytes | str, progress=lambda stage: None) -> ImportResult:
             kinds[p.GlobalId] = None
     n_elements, n_geometry = len(products), len(meshes)
     comps = {c["global_id"]: {**c, "predefined": kinds.get(c["global_id"])} for c in components}
-    for c in components:
-        c.pop("_materials", None)
+    for c in components:   # the database keeps none of these (they go into the 3D file only)
+        c.pop("_materials", None); c.pop("long_name", None); c.pop("zones", None)
     storey_names = [s.Name for s in storeys]
     # the IFC itself is no longer needed: free it before the 3D file is written
     del f, it, products, spaces, storeys, settings
@@ -364,6 +365,10 @@ def _glb(meshes: dict[str, _Mesh], comps: dict[str, dict], lo, hi) -> bytes:
         gl_meshes.append({"name": gid, "primitives": prims})
         extras = {"globalId": gid, "ifcType": c.get("ifc_type"), "name": c.get("name"), "storey": c.get("storey"), "family": c.get("family"),
                   "predefined": c.get("predefined")}
+        if c.get("long_name"):
+            extras["longName"] = c["long_name"]
+        if c.get("zones"):
+            extras["zones"] = c["zones"]
         if c.get("_materials"):
             extras["materials"] = c["_materials"][:4]
         if (c.get("properties") or {}).get("Pset_OllicSource.Material"):
@@ -382,3 +387,23 @@ def _glb(meshes: dict[str, _Mesh], comps: dict[str, dict], lo, hi) -> bytes:
         out.write(b)
     chunks.clear()
     return out.getvalue()
+
+
+def _space_extras(space) -> dict:
+    """A room's long name ("Living room") and the zones it is grouped in (an apartment, "Flat 2B"), for Buyer pages' units."""
+    out: dict = {}
+    try:
+        if getattr(space, "LongName", None):
+            out["long_name"] = str(space.LongName)[:200]
+        zones = []
+        for rel in getattr(space, "HasAssignments", None) or []:
+            group = getattr(rel, "RelatingGroup", None)
+            if rel.is_a("IfcRelAssignsToGroup") and group is not None and group.is_a("IfcZone"):
+                name = getattr(group, "LongName", None) or group.Name
+                if name:
+                    zones.append(str(name)[:120])
+        if zones:
+            out["zones"] = zones[:4]
+    except Exception:
+        pass
+    return out

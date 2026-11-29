@@ -203,6 +203,17 @@ function build(api, id, progress) {
     return best || (names.length === 1 ? names[0] : null);
   };
 
+  // rooms: the apartment (or other zone) each space is grouped in, for Buyer pages' units
+  const zonesOf = new Map();
+  for (const r of idsOf(api, id, W.IFCRELASSIGNSTOGROUP)) {
+    const l = line(api, id, r); if (!l) continue;
+    const g = line(api, id, ref(l.RelatingGroup));
+    if (!g || g.type !== W.IFCZONE) continue;
+    const zn = String(v(g.LongName) || v(g.Name) || "").slice(0, 120);
+    if (!zn) continue;
+    for (const o of l.RelatedObjects || []) { const k = ref(o); zonesOf.set(k, [...(zonesOf.get(k) || []), zn]); }
+  }
+
   const comps = new Map();   // eid -> component
   const ids = [];
   for (const p of products) {
@@ -216,7 +227,8 @@ function build(api, id, progress) {
     const pr = props.get(p.eid) || {};
     if (mats.length) pr["Ollic.Materials"] = mats.join("; ").slice(0, 400);
     comps.set(p.eid, { global_id: gid, ifc_type: p.type, name: (v(l.Name) || "").slice(0, 200) || null, tag: v(l.Tag) ? String(v(l.Tag)).slice(0, 60) : null, family: p.family, storey: storeyOf(p.eid),
-      has_geometry: false, properties: pr, predefined: pre, materials: mats });
+      has_geometry: false, properties: pr, predefined: pre, materials: mats,
+      ...(p.type === "IfcSpace" ? { long_name: v(l.LongName) ? String(v(l.LongName)).slice(0, 200) : null, zones: (zonesOf.get(p.eid) || []).slice(0, 4) } : {}) });
   }
   const seen = new Map(); ids.forEach(g => seen.set(g, (seen.get(g) || 0) + 1));
   const dupes = [...seen].filter(([, n]) => n > 1).map(([g]) => g), bad = ids.filter(g => !GUID_RE.test(g || ""));
@@ -293,7 +305,7 @@ function build(api, id, progress) {
   progress("Writing the 3D model", 0.9);
   const centre = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
   const glb = writeGlb(meshes, comps, centre);
-  const components = [...comps.values()].map(({ predefined, materials, tag, ...c }) => c);
+  const components = [...comps.values()].map(({ predefined, materials, tag, long_name, zones, ...c }) => c);   // the database keeps the element list; room names and groups go into the 3D file only
   const status = checks.some(c => c.status === "fail") ? "fail" : checks.some(c => c.status === "warn") ? "warn" : "pass";
   const report = { status, schema, units: UNIT_NAMES[scale] || `${scale} m per unit`, checks, counts, families, storeys: storeys.map(s => s.name),
     size_m: size.map(x => Math.round(x * 100) / 100), elements: products.length, with_geometry: meshes.length, read_on: "browser" };
@@ -364,7 +376,8 @@ function writeGlb(meshes, comps, centre) {
     glMeshes.push({ name: c.global_id, primitives: prims });
     nodes.push({ name: c.global_id, mesh: glMeshes.length - 1,
       extras: { globalId: c.global_id, ifcType: c.ifc_type, name: c.name, tag: c.tag ?? null, storey: c.storey, family: c.family, predefined: c.predefined ?? null,
-        materials: (c.materials || []).slice(0, 4), ...(c.properties?.["Pset_OllicSource.Material"] ? { ollicMaterial: c.properties["Pset_OllicSource.Material"] } : {}) } });
+        materials: (c.materials || []).slice(0, 4), ...(c.properties?.["Pset_OllicSource.Material"] ? { ollicMaterial: c.properties["Pset_OllicSource.Material"] } : {}),
+        ...(c.long_name ? { longName: c.long_name } : {}), ...(c.zones?.length ? { zones: c.zones } : {}) } });
   }
   const doc = { asset: { version: "2.0", generator: "Ollic Design Studio (read in the browser)" }, scene: 0, scenes: [{ nodes: nodes.map((_, i) => i) }],
     nodes, meshes: glMeshes, materials, accessors, bufferViews: views, buffers: [{ byteLength: offset }] };

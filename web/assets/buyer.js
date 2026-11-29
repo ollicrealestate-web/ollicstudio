@@ -3,11 +3,13 @@
 // page's public content (/api/public/buyer/<slug>): never anything else of the owner's.
 import { createViewer } from "./viewer.js";
 import { buildSetting } from "./setting.js";
+import { createFloors, STATUS_COLOUR } from "./buyerfloors.js";
+import { naira, STATUSES } from "./units.js";
 
 const $ = s => document.querySelector(s);
 const api = (window.OLLIC_CONFIG?.apiUrl || "").replace(/\/$/, "");
 const slug = (location.pathname.match(/^\/p\/([a-z0-9-]{8,80})\/?$/) || [])[1] || new URLSearchParams(location.search).get("slug") || "";
-const state = { ready: false, data: null, viewer: null, error: null };
+const state = { ready: false, data: null, viewer: null, error: null, floors: null };
 window.__buyer = state;
 
 /** A phone number as WhatsApp wants it: country code and digits only (a Nigerian 0815… becomes 234815…). */
@@ -49,10 +51,68 @@ function fillPage(s) {
 }
 
 function sheet(id, open) {
+  if (open) document.querySelectorAll(".bp-sheet:not([hidden])").forEach(p => { if (p.id !== id) sheet(p.id, false); });   // one at a time
   const p = document.getElementById(id), btn = document.querySelector(`[aria-controls="${id}"]`);
   p.hidden = !open; btn?.setAttribute("aria-expanded", String(open));
 }
 $("#bpContactBtn").onclick = () => sheet("bpContact", $("#bpContact").hidden);
+$("#bpFloorsBtn").onclick = () => { const open = $("#bpFloors").hidden; sheet("bpFloors", open); if (open) drawFloorList(); };
+
+// ---------------------------------------------------------------- floors and units
+function drawFloorList() {
+  const f = state.floors; if (!f) return;
+  const show = state.data.settings?.show || {};
+  $("#bpFloorList").replaceChildren(...f.levels.map(l => {
+    const c = f.counts(l.name);
+    const b = el("button", { type: "button", "aria-pressed": String(f.floor === l.name), "data-floor": l.name },
+      el("span", {}, f.prettyFloor(l.name)), c.all ? el("small", {}, show.availability === false ? `${c.all} unit${c.all === 1 ? "" : "s"}` : `${c.available} of ${c.all} available`) : null);
+    b.onclick = () => { stopTurning(); f.show(f.floor === l.name ? null : l.name); drawFloorList(); };
+    return el("li", {}, b);
+  }));
+  $("#bpAllFloors").hidden = !f.floor;
+  $("#bpLegend").hidden = show.availability === false || !f.units.length;
+}
+$("#bpAllFloors").onclick = () => { state.floors?.show(null); drawFloorList(); firstView(state.viewer); };
+
+/** The words a buyer sends about one unit (WhatsApp). */
+export function unitMessage(s, u) {
+  const facts = [u.bedrooms ? `${u.bedrooms} bedroom${u.bedrooms === 1 ? "" : "s"}` : null, u.area ? `${Math.round(u.area)} m²` : null].filter(Boolean).join(", ");
+  return `Hello ${s.brand?.name || ""}, I'm interested in ${u.name} at ${s.name}${facts ? ` (${facts})` : ""}. Please send me details.`.replace(/\s+/g, " ");
+}
+function openUnit(u) {
+  const f = state.floors, s = state.data.settings || {};
+  $("#bpUnitName").textContent = u.name;
+  const st = u.status ? el("span", { class: "st", style: `background:${STATUS_COLOUR[u.status] || "#666"}` }, STATUSES[u.status] || u.status) : null;
+  $("#bpUnitFacts").replaceChildren(...[st, [f.prettyFloor(u.floor), u.bedrooms ? `${u.bedrooms} bedroom${u.bedrooms === 1 ? "" : "s"}` : null, u.area ? `${Math.round(u.area)} m²` : null, u.price ? naira(u.price) : null].filter(Boolean).join(" · ")].filter(Boolean));
+  const plan = f.plan(u);
+  $("#bpUnitPlan").replaceChildren(...(plan ? [plan] : []));
+  $("#bpUnitRooms").replaceChildren(...f.roomsOf(u).map(r => el("li", {}, el("span", {}, r.name), el("span", {}, r.area ? `${r.area.toFixed(1)} m²` : ""))));
+  const wa = waNumber(s.contact?.whatsapp);
+  $("#bpUnitAsk").hidden = !wa;
+  if (wa) $("#bpUnitAsk").href = `https://wa.me/${wa}?text=${encodeURIComponent(unitMessage(s, u))}`;
+  state.unit = u.id;
+  sheet("bpUnit", true);
+}
+function stopTurning() { const v = state.viewer; if (v?.turning) { v.autoTurn(false); $("#bpHint").hidden = true; } }
+
+/** Units and their status as the Studio has them now (checked every 30 seconds while the page is open). */
+async function refresh() {
+  if (document.hidden || !state.ready) return;
+  try {
+    const r = await fetch(`${api}/api/public/buyer/${encodeURIComponent(slug)}`, { headers: { Accept: "application/json" }, cache: "no-cache" });
+    if (r.status === 404) { gone(); return; }
+    if (!r.ok) return;
+    const d = await r.json();
+    if (JSON.stringify(d.units || []) !== JSON.stringify(state.data.units || [])) {
+      state.data.units = d.units || [];
+      state.floors?.update(state.data.units);
+      if (!$("#bpFloors").hidden) drawFloorList();
+      const open = state.unit && !$("#bpUnit").hidden && state.data.units.find(u => u.id === state.unit);
+      if (open) openUnit(open);
+    }
+  } catch { /* offline for a moment: next time */ }
+}
+state.refresh = refresh;
 document.addEventListener("click", e => { const x = e.target.closest("[data-close]"); if (x) sheet(x.dataset.close, false); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.querySelectorAll(".bp-sheet:not([hidden])").forEach(p => sheet(p.id, false)); });
 
@@ -69,7 +129,7 @@ export function firstView(v) {
 async function start() {
   if (!slug) { gone(); return; }
   let res;
-  try { res = await fetch(`${api}/api/public/buyer/${encodeURIComponent(slug)}`, { headers: { Accept: "application/json" } }); }
+  try { res = await fetch(`${api}/api/public/buyer/${encodeURIComponent(slug)}`, { headers: { Accept: "application/json" }, cache: "no-cache" }); }
   catch { $("#bpLoadMsg").textContent = "The page could not be reached. Check your connection and try again."; return; }
   if (res.status === 404) { gone(); return; }
   if (!res.ok) { $("#bpLoadMsg").textContent = "The page could not be opened just now. Please try again in a minute."; return; }
@@ -92,6 +152,20 @@ async function start() {
   v.autoTurn(true);
   const stop = () => { if (v.turning) { v.autoTurn(false); $("#bpHint").hidden = true; } };
   for (const ev of ["pointerdown", "wheel", "touchstart", "keydown"]) $("#bpView").addEventListener(ev, stop, { passive: true });
+
+  // floors and units
+  const show = data.settings?.show || {};
+  state.floors = createFloors({ viewer: v, data, el, onUnit: openUnit });
+  $("#bpFloorsBtn").hidden = show.floors === false || !(state.floors.levels.length > 1 || (data.units || []).length);
+  let down = null;
+  $("#bpView").addEventListener("pointerdown", ev => { down = [ev.clientX, ev.clientY]; });
+  $("#bpView").addEventListener("pointerup", ev => {
+    if (!down || Math.hypot(ev.clientX - down[0], ev.clientY - down[1]) > 6) return;
+    const u = state.floors.unitAt(ev.clientX, ev.clientY);
+    if (u) openUnit(u);
+  });
+  setInterval(refresh, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
   $("#bpLoading").hidden = true; $("#bpBar").hidden = false; $("#bpHint").hidden = false;
   setTimeout(() => { $("#bpHint").hidden = true; }, 6000);

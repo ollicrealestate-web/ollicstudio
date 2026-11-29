@@ -51,6 +51,7 @@ class FakeRepo:
         self.user_materials: dict[str, dict] = {}
         self.model_cameras: dict[str, dict] = {}
         self.buyer_pages: dict[str, dict] = {}
+        self.model_units: dict[str, dict] = {}
 
     def _now(self):
         return datetime.now(timezone.utc).isoformat()
@@ -133,8 +134,28 @@ class FakeRepo:
     def public_buyer_page(self, slug):
         for p in self.buyer_pages.values():
             if p["slug"] == slug and p.get("published") and p.get("glb_path"):   # as buyer_page_public(): only what the page shows
-                return {"slug": p["slug"], "settings": copy.deepcopy(p["settings"]), "scene": copy.deepcopy(p["scene"]), "glb_path": p["glb_path"], "published_at": p["published_at"]}
+                show = (p["settings"] or {}).get("show") or {}
+                units = []
+                for u in (self.model_units.get(p["model_id"]) or {}).get("units", []):
+                    x = {k: u.get(k) for k in ("id", "name", "floor", "bedrooms", "area", "spaces")}
+                    if show.get("availability", True):
+                        x["status"] = u.get("status")
+                    if show.get("prices", False):
+                        x["price"] = u.get("price")
+                    units.append({k: v for k, v in x.items() if v is not None})
+                return {"slug": p["slug"], "settings": copy.deepcopy(p["settings"]), "scene": copy.deepcopy(p["scene"]), "glb_path": p["glb_path"],
+                        "published_at": p["published_at"], "units": units}
         return None
+
+    def get_model_units(self, user, model_id):
+        r = self.model_units.get(model_id)
+        return copy.deepcopy(r) if r and r["owner_id"] == user.id else None
+
+    def put_model_units(self, user, model_id, units):
+        m = self.models.get(model_id)
+        assert m and m["owner_id"] == user.id, "the database would refuse units for another user's model"
+        self.model_units[model_id] = {"model_id": model_id, "owner_id": user.id, "units": copy.deepcopy(units), "updated_at": self._now()}
+        return copy.deepcopy(self.model_units[model_id])
 
     def put_model_cameras(self, user, model_id, record):
         m = self.models.get(model_id)

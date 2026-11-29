@@ -1359,6 +1359,48 @@ export function createViewer(host, { onSelect, readOnly = false } = {}) {
       if (m === "interior" && was !== "interior") lookInto();
     },
     rooms() { return rooms().map((r, i) => ({ index: i, name: r.name, storey: r.storey })); },
+    /** Each room (IfcSpace) as the Buyer page needs it: its names, apartment groups, floor, floor area (m², from its own
+     * underside) and the underside's triangles (world x, y, z: to draw units on the floor plate and plans). */
+    spaces() {
+      const out = [], a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+      for (const e of elements) {
+        if (e.userData.ifcType !== "IfcSpace") continue;
+        e.updateWorldMatrix(true, false);
+        const g = e.geometry, pos = g.attributes.position, idx = g.index, tri = idx ? idx.count / 3 : pos.count / 3, flat = [];
+        let area = 0;
+        for (let t = 0; t < tri; t++) {
+          const i0 = idx ? idx.getX(3 * t) : 3 * t, i1 = idx ? idx.getX(3 * t + 1) : 3 * t + 1, i2 = idx ? idx.getX(3 * t + 2) : 3 * t + 2;
+          a.fromBufferAttribute(pos, i0).applyMatrix4(e.matrixWorld); b.fromBufferAttribute(pos, i1).applyMatrix4(e.matrixWorld); c.fromBufferAttribute(pos, i2).applyMatrix4(e.matrixWorld);
+          n.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
+          const len = n.length();
+          if (len < 1e-9 || n.y / len > -0.9) continue;   // the underside only (facing down)
+          area += len / 2;
+          flat.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        }
+        const box = new THREE.Box3().setFromObject(e);
+        out.push({ id: e.userData.globalId, name: e.userData.name || "", longName: e.userData.longName || "", zones: e.userData.zones || [], storey: e.userData.storey || null,
+          area: +area.toFixed(2), floorY: box.min.y, top: box.max.y, centre: box.getCenter(new THREE.Vector3()).toArray(), underside: new Float32Array(flat) });
+      }
+      return out;
+    },
+    /** The floors, bottom to top: their names and the height of each floor's lowest point. */
+    storeyLevels() { return storeys.map(s => ({ name: s, y: storeyLow[s] })); },
+    /** Fades every part above a floor (so the floor plate shows), or brings them all back (null). */
+    fadeAbove(storeyName, opacity = 0.1) {
+      const i = storeyName ? storeys.indexOf(storeyName) : -1;
+      for (const e of elements) {
+        const above = i >= 0 && storeys.indexOf(e.userData.storey) > i;
+        if (above && !e.userData.faded) {
+          e.userData.faded = e.material;
+          const m = e.material.clone(); m.transparent = true; m.opacity = Math.min(m.opacity ?? 1, opacity); m.depthWrite = false;
+          e.material = m; e.castShadow = false;
+        } else if (!above && e.userData.faded) {
+          e.material.dispose(); e.material = e.userData.faded; e.userData.faded = null;
+          e.castShadow = classicOn ? e.userData.shadowClassic : e.userData.shadowReal;
+        }
+      }
+      redraw();
+    },
     walkTo,
     leaveWalk,
     changeFloor,

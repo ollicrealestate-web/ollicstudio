@@ -742,3 +742,13 @@ tr:last-child td { border-bottom: 0; }
 .buyer-panel .bpf-link input { flex: 1 1 260px; min-width: 0; }
 .buyer-panel .bpf-qr { display: grid; gap: 8px; justify-items: start; }
 .buyer-panel .bpf-qr img { background: #fff; border-radius: 8px; padding: 6px; }
+.buyer-panel .bpf-units { border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; padding: 10px 14px; margin: 0; display: grid; gap: 10px; }
+.buyer-panel .bpf-inline { display: inline-flex; gap: 6px; align-items: center; font-size: 0.92rem; }
+.buyer-panel .bpu-wrap { overflow-x: auto; }
+.buyer-panel .bpu-table { border-collapse: collapse; width: 100%; min-width: 720px; font-size: 0.92rem; }
+.buyer-panel .bpu-table th { text-align: left; font-weight: 600; padding: 4px 6px; color: var(--muted, #aaa); }
+.buyer-panel .bpu-table td { padding: 3px 6px; }
+.buyer-panel .bpu-table input, .buyer-panel .bpu-table select { width: 100%; min-width: 70px; }
+.buyer-panel .bpu-st.s-available { border-left: 4px solid #2fa35a; } .buyer-panel .bpu-st.s-reserved { border-left: 4px solid #e0a020; } .buyer-panel .bpu-st.s-sold { border-left: 4px solid #8b8f94; }
+.buyer-panel .bpu-pick { display: grid; gap: 8px; }
+.buyer-panel .bpu-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 14px; font-size: 0.92rem; }
