@@ -113,6 +113,8 @@ def update_sketch(sketch_id: uuid.UUID, body: SketchUpdate, request: Request, us
 
 @router.delete("/sketches/{sketch_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_sketch(sketch_id: uuid.UUID, request: Request, user: CurrentUser = Depends(get_current_user)):
-    _owned(request, user, sketch_id)
+    row = _owned(request, user, sketch_id)
     if not _repo(request).delete_sketch(user, str(sketch_id)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, NOT_FOUND)
+    from .sketch_import import remove_sketch_files   # its imported plans go with it
+    remove_sketch_files(request, user, row)

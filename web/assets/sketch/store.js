@@ -66,12 +66,16 @@ export class Store {
     try {
       if (asCopy || !this.cloudId) {
         const name = asCopy ? `${doc.name} (copy)` : doc.name;
+        // a copy is a new sketch: its pictures are sent again to its own folder
+        if (asCopy) for (const r of doc.refImages || []) r.file = null;
         const body = { name, doc: asCopy ? { ...doc, name } : doc };
         const row = await api.createSketch(body);
         if (asCopy) this.app.renameSilently(name);
         this.cloudId = row.id;
         history.replaceState(null, "", `?id=${row.id}`);
+        if (await this.app.pictures?.uploadPending(this.cloudId)) await api.updateSketch(this.cloudId, { name: doc.name, doc });
       } else {
+        await this.app.pictures?.uploadPending(this.cloudId);
         await api.updateSketch(this.cloudId, { name: doc.name, doc });
       }
       this.cloudSavedVersion = version;

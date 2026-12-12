@@ -1,0 +1,201 @@
+// Import plan: bring an existing floor plan into the sketch. This phase: pictures (PNG, JPEG, WebP, iPhone HEIC) and
+// PDF pages are placed under the plan as a reference picture, to scale and trace over. CAD drawings (DXF) and
+// automatic conversion come in the next phases; DWG gets a plain "save as DXF" message.
+import * as LV from "./levels.js";
+import { newId } from "./model.js";
+import { cachePut } from "./refimage.js";
+import { api } from "../api.js";
+
+export const ACCEPT = ".png,.jpg,.jpeg,.webp,.heic,.heif,.pdf,.dxf,.dwg,image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf";
+const MAX_SIDE = 6000;          // pictures are kept at most this many pixels on the long side
+const PDF_DPI = 200;            // a PDF page is drawn at this resolution (less when that would pass MAX_SIDE)
+const MAX_FILE = 50 * 1024 * 1024;
+
+/** What a file is, from its first bytes (and its name only for HEIC, which browsers name but do not mark). */
+export async function sniff(file) {
+  const head = new Uint8Array(await file.slice(0, 4096).arrayBuffer()), txt = new TextDecoder("latin1").decode(head);
+  if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) return "picture";   // PNG (compared as bytes)
+  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return "picture";
+  if (txt.startsWith("RIFF") && txt.slice(8, 12) === "WEBP") return "picture";
+  if (txt.startsWith("%PDF-")) return "pdf";
+  if (/^AC10\d\d/.test(txt)) return "dwg";
+  if (/(^|\n)\s*0\s*\r?\n\s*SECTION\s*\r?\n/.test(txt) && !head.includes(0)) return "dxf";
+  if (txt.slice(4, 12).startsWith("ftyp") && /hei[cfsx]|mif1|msf1/.test(txt.slice(8, 16))) return "heic";
+  if (/\.hei[cf]$/i.test(file.name)) return "heic";
+  return null;
+}
+
+// ------------------------------------------------------------------ pictures
+async function heicToBitmap(file) {
+  if (!window.heic2any) {
+    await new Promise((ok, no) => { const s = document.createElement("script"); s.src = new URL("../../vendor/heic2any/heic2any.min.js", import.meta.url).href; s.onload = ok; s.onerror = () => no(new Error("heic")); document.head.append(s); })
+      .catch(() => { throw new Error("This browser cannot open iPhone (HEIC) photos. On the iPhone, share the photo as JPEG (or set Camera > Formats > Most Compatible)."); });
+  }
+  const jpeg = await window.heic2any({ blob: file, toType: "image/jpeg", quality: 0.92 });
+  return createImageBitmap(Array.isArray(jpeg) ? jpeg[0] : jpeg);
+}
+/** A picture ready to keep: at most 6000 px on the long side (the original file when it is already that small). */
+async function preparePicture(file, kind) {
+  let bmp;
+  if (kind === "heic") bmp = await heicToBitmap(file);
+  else { try { bmp = await createImageBitmap(file); } catch { throw new Error("This picture could not be opened. Use a PNG, JPEG, WebP or iPhone (HEIC) picture."); } }
+  const long = Math.max(bmp.width, bmp.height);
+  if (long <= MAX_SIDE && kind === "picture") return { blob: file, bmp, w: bmp.width, h: bmp.height, reduced: false };
+  const k = Math.min(1, MAX_SIDE / long), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(bmp, 0, 0, w, h);
+  const png = file.type === "image/png";
+  const blob = await new Promise(ok => c.toBlob(ok, png ? "image/png" : "image/jpeg", 0.92));
+  bmp.close?.();
+  return { blob, bmp: await createImageBitmap(blob), w, h, reduced: k < 1 };
+}
+
+// ------------------------------------------------------------------ PDF
+let pdfjs = null;
+const PDF_BASE = new URL("../../vendor/pdfjs/", import.meta.url).href;
+export async function loadPdfjs() {
+  if (pdfjs) return pdfjs;
+  pdfjs = await import(`${PDF_BASE}pdf.min.mjs`);
+  pdfjs.GlobalWorkerOptions.workerSrc = `${PDF_BASE}pdf.worker.min.mjs`;
+  return pdfjs;
+}
+export async function openPdf(data) {
+  const lib = await loadPdfjs(), b = PDF_BASE;
+  try {
+    return await lib.getDocument({ data, cMapUrl: `${b}cmaps/`, cMapPacked: true, standardFontDataUrl: `${b}standard_fonts/`, wasmUrl: `${b}wasm/`, isEvalSupported: false }).promise;
+  } catch (e) {
+    if (e?.name === "PasswordException") throw new Error("This PDF is locked with a password. Save an unlocked copy and import that.");
+    throw new Error("This PDF could not be read. Try exporting it again from the program that made it.");
+  }
+}
+/** A PDF page drawn at 200 dpi (less when that would pass 6000 px), on white. Also the paper size, in mm. */
+export async function renderPdfPage(pdf, n, { dpi = PDF_DPI, maxSide = MAX_SIDE } = {}) {
+  const page = await pdf.getPage(n), v1 = page.getViewport({ scale: 1 });   // 1 unit = 1/72 inch
+  const scale = Math.min(dpi / 72, maxSide / Math.max(v1.width, v1.height)), vp = page.getViewport({ scale });
+  const c = document.createElement("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: g, viewport: vp, background: "#ffffff" }).promise;
+  return { canvas: c, paperMm: { w: (v1.width / 72) * 25.4, h: (v1.height / 72) * 25.4 }, dpi: scale * 72 };
+}
+
+// ------------------------------------------------------------------ the dialog
+/**
+ * Import plan, from a chosen file. app: the Sketch app; ui: { openDialog, closeDialog, esc }.
+ * Returns the new picture's id when placed.
+ */
+export async function importPlan(app, ui, file) {
+  const esc = ui.esc;
+  if (!file) return null;
+  if (file.size > MAX_FILE) { app.toast("This file is larger than 50 MB. Export the plan alone (one page, one floor) and import that.", true); return null; }
+  const kind = await sniff(file);
+  if (kind === "dwg") {
+    ui.openDialog(`<h3>DWG drawings</h3><p>DWG is AutoCAD's own format and can't be read here.</p>
+      <p>In AutoCAD: <b>Save As</b>, then choose <b>DXF</b> (any version), then import that file.</p>
+      <p class="hint">A PDF of the plan, or a picture of it, can also be imported now to trace over.</p>
+      <div class="actions"><button class="btn primary" type="button" id="ipOk">OK</button></div>`, d => { d.querySelector("#ipOk").onclick = () => ui.closeDialog(); });
+    return null;
+  }
+  if (kind === "dxf") {
+    ui.openDialog(`<h3>CAD drawings (DXF)</h3><p>Turning DXF drawings straight into walls, doors and windows is coming in the next update of Ollic Sketch.</p>
+      <p class="hint">For now: from your CAD program, export the plan as a PDF or a picture, import that, set its scale and trace over it.</p>
+      <div class="actions"><button class="btn primary" type="button" id="ipOk">OK</button></div>`, d => { d.querySelector("#ipOk").onclick = () => ui.closeDialog(); });
+    return null;
+  }
+  if (!kind) { app.toast("Ollic Sketch can't use this file. Import a picture (PNG, JPEG, WebP, iPhone HEIC), a PDF, or a DXF drawing.", true); return null; }
+
+  app.toast("Opening the plan…");
+  let pic, name = file.name.replace(/\.[A-Za-z0-9]{1,5}$/, "") || "Plan", paperMm = null;
+  try {
+    if (kind === "pdf") {
+      const pdf = await openPdf(await file.arrayBuffer());
+      const n = pdf.numPages > 1 ? await choosePage(app, ui, pdf, file.name) : 1;
+      if (!n) return null;
+      const r = await renderPdfPage(pdf, n);
+      paperMm = r.paperMm;
+      const blob = await new Promise(ok => r.canvas.toBlob(ok, "image/png"));
+      pic = { blob, bmp: await createImageBitmap(r.canvas), w: r.canvas.width, h: r.canvas.height };
+      if (pdf.numPages > 1) name += ` (page ${n})`;
+      pdf.destroy?.();
+    } else pic = await preparePicture(file, kind);
+  } catch (e) { app.toast(e.message || "The plan could not be opened.", true); return null; }
+
+  const where = await chooseLevel(app, ui, name, kind, pic);
+  if (!where) { pic.bmp.close?.(); return null; }
+  return place(app, { pic, name, where, kind, paperMm, fileName: `${name}.${pic.blob.type === "image/png" ? "png" : "jpg"}` });
+}
+
+/** A PDF with several pages: thumbnails first, pick the floor plan's page. */
+function choosePage(app, ui, pdf, fileName) {
+  const esc = ui.esc, n = Math.min(pdf.numPages, 40);
+  return new Promise(resolve => {
+    ui.openDialog(`<h3>Which page is the floor plan?</h3><p class="hint">${esc(fileName)} has ${pdf.numPages} pages${pdf.numPages > n ? ` (the first ${n} are shown)` : ""}.</p>
+      <div class="ip-pages" id="ipPages">${Array.from({ length: n }, (_, i) => `<button type="button" class="ip-page" data-page="${i + 1}"><canvas width="1" height="1"></canvas><span>Page ${i + 1}</span></button>`).join("")}</div>
+      <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button></div>`, d => {
+      d.querySelector("#ipCancel").onclick = () => { ui.closeDialog(); resolve(null); };
+      for (const b of d.querySelectorAll(".ip-page")) b.onclick = () => { ui.closeDialog(); resolve(+b.dataset.page); };
+      (async () => {   // thumbnails, one after another
+        for (const b of d.querySelectorAll(".ip-page")) {
+          if (!b.isConnected) return;
+          try {
+            const page = await pdf.getPage(+b.dataset.page), v = page.getViewport({ scale: 1 }), k = 150 / Math.max(v.width, v.height), vp = page.getViewport({ scale: k });
+            const c = b.querySelector("canvas"); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+            const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+            await page.render({ canvasContext: g, viewport: vp }).promise;
+          } catch { /* a thumbnail that cannot be drawn stays blank */ }
+        }
+      })();
+    });
+  });
+}
+
+/** Which level the plan goes on (or a new level above), and how: trace over it (this phase). */
+function chooseLevel(app, ui, name, kind, pic) {
+  const esc = ui.esc, lvs = LV.sorted(app.doc), full = app.doc.levels.length >= 10;
+  return new Promise(resolve => {
+    ui.openDialog(`<h3>Import plan</h3>
+      <div class="ip-thumb"><canvas id="ipThumb"></canvas><div><b>${esc(name)}</b><small>${pic.w.toLocaleString("en-GB")} x ${pic.h.toLocaleString("en-GB")} pixels${pic.reduced ? " (reduced to 6,000 on the long side)" : ""}</small></div></div>
+      <label>Put it on <select id="ipLevel">${lvs.map(l => `<option value="${esc(l.id)}"${l.id === app.levelId ? " selected" : ""}>${esc(l.name)}</option>`).join("")}${full ? "" : `<option value="new">A new level above the top one</option>`}</select></label>
+      <label id="ipNewRow" hidden>Height of the new level above the top one <input type="number" id="ipHeight" min="2000" max="10000" step="50" value="3000"> mm</label>
+      <div class="ip-route"><b>Trace over it</b><small>The plan is placed under your drawing, faded. Set its scale from one length you know, then draw the walls on top with the normal tools; clicks snap to the plan's lines. As exact as your clicks.</small></div>
+      <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button><button class="btn primary" type="button" id="ipTrace">Trace over it</button></div>`, d => {
+      const thumb = d.querySelector("#ipThumb"), k = 120 / Math.max(pic.w, pic.h);
+      thumb.width = Math.max(1, Math.round(pic.w * k)); thumb.height = Math.max(1, Math.round(pic.h * k));
+      thumb.getContext("2d").drawImage(pic.bmp, 0, 0, thumb.width, thumb.height);
+      d.querySelector("#ipLevel").onchange = e => { d.querySelector("#ipNewRow").hidden = e.target.value !== "new"; };
+      d.querySelector("#ipCancel").onclick = () => { ui.closeDialog(); resolve(null); };
+      d.querySelector("#ipTrace").onclick = () => {
+        const lv = d.querySelector("#ipLevel").value, h = +d.querySelector("#ipHeight").value;
+        if (lv === "new" && !(h >= 2000 && h <= 10000)) { app.toast("Give the new level a height between 2,000 and 10,000 mm.", true); return; }
+        ui.closeDialog(); resolve({ levelId: lv, height: h, route: "trace" });
+      };
+    });
+  });
+}
+
+/** Places the picture: kept in this browser at once, in the account too when the sketch is saved there. One undo step. */
+async function place(app, { pic, name, where, kind, paperMm, fileName }) {
+  const id = newId("ri"), key = id;
+  await cachePut(key, pic.blob);
+  app.pictures.hold(key, pic.bmp);
+  let file = null;
+  const sid = app.store?.cloudId;
+  if (sid && app.store.signedIn) {
+    try { app.toast("Keeping the plan in your account…"); file = (await api.uploadSketchImport(sid, pic.blob, fileName)).path; }
+    catch (e) { app.toast(`${e.message} It is kept in this browser and sent again when you save.`, true); }
+  }
+  // fitted to the screen at first, its centre in the middle of the view; the scale is set next
+  const v = app.plan, mmPerPx = Math.min((v.w * 0.8) / (v.s * pic.w), (v.h * 0.8) / (v.s * pic.h));
+  let levelId = where.levelId;
+  const ok = app.commit("Import plan", doc => {
+    if (levelId === "new") levelId = LV.addLevelAbove(doc, where.height).id;
+    doc.refImages = doc.refImages || [];
+    doc.refImages.push({ id, levelId, name: name.slice(0, 120), key, file, kind, pxW: pic.w, pxH: pic.h, mmPerPx, x: v.cx, y: v.cy, rotationDeg: 0,
+      opacity: 0.5, visible: true, locked: false, paper: false, ...(paperMm ? { paperMm } : {}) });
+    return true;
+  });
+  if (!ok) return null;
+  if (app.levelId !== levelId) app.setLevel?.(levelId);
+  app.setTool("pictureScale");
+  app.toast("Plan placed. Now set its scale: click the two ends of a length you know.");
+  return id;
+}

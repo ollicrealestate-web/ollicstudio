@@ -473,7 +473,7 @@ class FakeStorage:
     """Buckets keyed by name; source files live in "source-files" (the default)."""
 
     def __init__(self):
-        self.buckets: dict[str, dict[str, tuple[bytes, str]]] = {"source-files": {}, "renders": {}, "models": {}, "videos": {}, "sketch-ai": {}, "user-materials": {}, "buyer-pages": {}}
+        self.buckets: dict[str, dict[str, tuple[bytes, str]]] = {"source-files": {}, "renders": {}, "models": {}, "videos": {}, "sketch-ai": {}, "user-materials": {}, "buyer-pages": {}, "sketch-imports": {}}
         self.page_owners = BUYER_PAGE_OWNERS   # Buyer pages: slug -> owner (the storage policy checks it in the database)
 
     @property

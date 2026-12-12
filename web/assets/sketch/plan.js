@@ -72,6 +72,7 @@ export class PlanView {
     // in sketch mode the model is shown grey behind the magenta boundary
     const sketching = !!app.sketch;
     if (sketching) this.ctx.globalAlpha = 0.32;
+    app.drawPictures?.(this);
     app.drawUnderlay?.(this);
     app.drawModel?.(this);
     const lines = linesInPlan(app.doc, app.levelId);
@@ -215,11 +216,12 @@ export class PlanView {
       case "centre": ctx.arc(s.x, s.y, r, 0, G.TAU); ctx.moveTo(s.x - 2, s.y); ctx.lineTo(s.x + 2, s.y); break;
       case "perpendicular": ctx.moveTo(s.x - r, s.y + r); ctx.lineTo(s.x + r, s.y + r); ctx.moveTo(s.x - r, s.y + r); ctx.lineTo(s.x - r, s.y - r); ctx.moveTo(s.x - r, s.y); ctx.lineTo(s.x, s.y); ctx.lineTo(s.x, s.y + r); break;
       case "tangent": ctx.arc(s.x, s.y + 2, r - 1, 0, G.TAU); ctx.moveTo(s.x - r - 2, s.y - r + 1); ctx.lineTo(s.x + r + 2, s.y - r + 1); break;
+      case "picture": ctx.arc(s.x, s.y, r - 1, 0, G.TAU); ctx.moveTo(s.x - r - 3, s.y); ctx.lineTo(s.x + r + 3, s.y); ctx.moveTo(s.x, s.y - r - 3); ctx.lineTo(s.x, s.y + r + 3); break;
       case "nearest": ctx.moveTo(s.x - r, s.y - r); ctx.lineTo(s.x + r, s.y - r); ctx.lineTo(s.x - r, s.y + r); ctx.lineTo(s.x + r, s.y + r); ctx.closePath(); break;
       default: ctx.moveTo(s.x - r, s.y); ctx.lineTo(s.x + r, s.y); ctx.moveTo(s.x, s.y - r); ctx.lineTo(s.x, s.y + r);
     }
     ctx.stroke();
-    const name = { endpoint: "Endpoint", midpoint: "Midpoint", intersection: "Intersection", centre: "Centre", perpendicular: "Perpendicular", tangent: "Tangent", nearest: "Nearest", grid: "Grid" }[snap.kind];
+    const name = { endpoint: "Endpoint", midpoint: "Midpoint", intersection: "Intersection", centre: "Centre", perpendicular: "Perpendicular", tangent: "Tangent", nearest: "Nearest", grid: "Grid", picture: "Picture line" }[snap.kind];
     if (name) {
       ctx.font = "11.5px Archivo, system-ui, sans-serif";
       const w = ctx.measureText(name).width;

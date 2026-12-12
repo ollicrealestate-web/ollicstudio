@@ -276,3 +276,17 @@ button { cursor: pointer; }
 .sk-cam .cp-go img, .sk-cam .cp-nothumb { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 5px; background: var(--surface-3); display: block; }
 .sk-cam .cp-acts { display: flex; gap: 4px; flex-wrap: wrap; }
 .sk-cam .cp-score { font-weight: 600; }
+
+/* Import plan */
+.ip-thumb { display: flex; gap: 12px; align-items: center; margin: 4px 0 10px; }
+.ip-thumb canvas { background: #fff; border-radius: 4px; max-width: 120px; max-height: 120px; }
+.ip-thumb small, .ip-route small, .ip-pic small { display: block; opacity: .72; font-size: .85em; margin-top: 2px; }
+.ip-route { border: 1px solid var(--line, #2a2a30); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.ip-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; margin: 8px 0; }
+.ip-page { display: grid; gap: 6px; justify-items: center; padding: 8px; border-radius: 8px; border: 1px solid var(--line, #2a2a30); background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.ip-page:hover, .ip-page:focus-visible { border-color: #3b82f6; }
+.ip-page canvas { background: #fff; max-width: 150px; max-height: 150px; }
+.ip-pics { display: grid; gap: 10px; max-height: 60vh; overflow: auto; margin: 8px 0; }
+.ip-pic { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line, #2a2a30); border-radius: 8px; }
+.ip-pic label { display: flex; gap: 8px; align-items: center; }
+.ip-pic input[type=range] { flex: 1; max-width: 220px; }
