@@ -35,6 +35,7 @@ import { ElevSketchTool, drawElevSketch } from "./elevsketch.js";
 import { modelIfc } from "./ifc.js";
 import { Pictures, PictureScaleTool, PictureStraightenTool, PictureMoveTool, PictureThicknessTool, boxOf as pictureBox } from "./refimage.js";
 import { importPlan, ACCEPT as PLAN_ACCEPT } from "./importplan.js";
+import { reportDialog as importReportDialog, drawImportIssues } from "./importdxf.js";
 import { icon } from "./icons.js";
 
 const $ = s => document.querySelector(s);
@@ -168,7 +169,7 @@ app.sketchChanged = () => { renderRibbon(); renderOptions(); renderProps(); setP
 app.buildOpenings3D = (group, THREE, visible) => buildOpenings3D(group, THREE, app, visible);
 app.drawUnderlay = view => drawUnderlay(view, app);
 app.pictures = new Pictures(app);
-app.drawPictures = view => app.pictures.draw(view);
+app.drawPictures = view => { app.pictures.draw(view); drawImportIssues(app, view); };
 app.build3D = (v3, THREE) => buildWalls3D(v3, THREE, app);
 app.report3DProblems = list => {
   const key = list.join("|");
@@ -461,7 +462,8 @@ const RIBBON = [
     { label: "Work Plane", items: [{ id: "refPlane", label: "Ref Plane", icon: "section", key: "RP", tool: "refPlane" }, { id: "workPlane", label: "Set", icon: "levels", run: () => workPlaneDialog(app, ui) }] },
   ] },
   { tab: "Insert", groups: [
-    { label: "Import", items: [{ id: "importPlan", label: "Import Plan", icon: "plan", key: "IP", run: () => $("#planInput").click() }] },
+    { label: "Import", items: [{ id: "importPlan", label: "Import Plan", icon: "plan", key: "IP", run: () => $("#planInput").click() },
+      { id: "importReport", label: "Import Report", icon: "tag", key: "IR", run: () => importReportDialog(app, ui) }] },
     { label: "Plan picture", items: [
       { id: "pictureScale", label: "Set Scale", icon: "scale", key: "PS", tool: "pictureScale" },
       { id: "pictureStraighten", label: "Straighten", icon: "rotate", key: "PR", tool: "pictureStraighten" },

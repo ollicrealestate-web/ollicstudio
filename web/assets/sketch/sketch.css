@@ -290,3 +290,23 @@ button { cursor: pointer; }
 .ip-pic { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line, #2a2a30); border-radius: 8px; }
 .ip-pic label { display: flex; gap: 8px; align-items: center; }
 .ip-pic input[type=range] { flex: 1; max-width: 220px; }
+.ip-bar { height: 6px; border-radius: 3px; background: var(--line, #2a2a30); overflow: hidden; margin: 10px 0 4px; }
+.ip-bar i { display: block; height: 100%; width: 0; background: #3b82f6; transition: width .2s; }
+.ip-dxf { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.ip-dxfpic { display: grid; gap: 6px; }
+.ip-dxfpic canvas { width: 100%; height: auto; background: #fff; border-radius: 6px; cursor: crosshair; touch-action: none; }
+.ip-dxfpic small { opacity: .72; font-size: .85em; }
+.ip-warn { color: #f0a64a; }
+.ip-layers { margin: 10px 0; }
+.ip-layers summary { cursor: pointer; font-weight: 600; }
+.ip-laylist { display: grid; gap: 4px; max-height: 32vh; overflow: auto; margin-top: 6px; }
+.ip-laylist label { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.ip-laylist label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ip-laylist small { opacity: .6; }
+.ip-table { border-collapse: collapse; margin: 6px 0 10px; }
+.ip-table td, .ip-table th { padding: 3px 14px 3px 0; text-align: left; }
+.ip-issues { display: grid; gap: 4px; max-height: 34vh; overflow: auto; margin: 6px 0; }
+.ip-issue { text-align: left; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line, #2a2a30); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.ip-issue:hover, .ip-issue:focus-visible { border-color: #f08c28; }
+@media (max-width: 640px) { .ip-dxf { grid-template-columns: 1fr; } }
+.ip-laylist select { flex: 0 1 55%; min-width: 0; }

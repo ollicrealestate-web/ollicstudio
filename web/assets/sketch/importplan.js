@@ -1,10 +1,11 @@
 // Import plan: bring an existing floor plan into the sketch. This phase: pictures (PNG, JPEG, WebP, iPhone HEIC) and
-// PDF pages are placed under the plan as a reference picture, to scale and trace over. CAD drawings (DXF) and
-// automatic conversion come in the next phases; DWG gets a plain "save as DXF" message.
+// PDF pages are placed under the plan as a reference picture, to scale and trace over. CAD drawings (DXF) are read
+// exactly and turned into walls, doors and windows (importdxf.js); DWG gets a plain "save as DXF" message.
 import * as LV from "./levels.js";
 import { newId } from "./model.js";
 import { cachePut } from "./refimage.js";
 import { api } from "../api.js";
+import { importDxf } from "./importdxf.js";
 
 export const ACCEPT = ".png,.jpg,.jpeg,.webp,.heic,.heif,.pdf,.dxf,.dwg,image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf";
 const MAX_SIDE = 6000;          // pictures are kept at most this many pixels on the long side
@@ -95,12 +96,7 @@ export async function importPlan(app, ui, file) {
       <div class="actions"><button class="btn primary" type="button" id="ipOk">OK</button></div>`, d => { d.querySelector("#ipOk").onclick = () => ui.closeDialog(); });
     return null;
   }
-  if (kind === "dxf") {
-    ui.openDialog(`<h3>CAD drawings (DXF)</h3><p>Turning DXF drawings straight into walls, doors and windows is coming in the next update of Ollic Sketch.</p>
-      <p class="hint">For now: from your CAD program, export the plan as a PDF or a picture, import that, set its scale and trace over it.</p>
-      <div class="actions"><button class="btn primary" type="button" id="ipOk">OK</button></div>`, d => { d.querySelector("#ipOk").onclick = () => ui.closeDialog(); });
-    return null;
-  }
+  if (kind === "dxf") return importDxf(app, ui, file);
   if (!kind) { app.toast("Ollic Sketch can't use this file. Import a picture (PNG, JPEG, WebP, iPhone HEIC), a PDF, or a DXF drawing.", true); return null; }
 
   app.toast("Opening the plan…");
@@ -172,8 +168,8 @@ function chooseLevel(app, ui, name, kind, pic) {
   });
 }
 
-/** Places the picture: kept in this browser at once, in the account too when the sketch is saved there. One undo step. */
-async function place(app, { pic, name, where, kind, paperMm, fileName }) {
+/** Keeps a picture in this browser at once, and in the account when the sketch is there. Returns { id, key, file }. */
+export async function keepPicture(app, pic, fileName) {
   const id = newId("ri"), key = id;
   await cachePut(key, pic.blob);
   app.pictures.hold(key, pic.bmp);
@@ -183,6 +179,12 @@ async function place(app, { pic, name, where, kind, paperMm, fileName }) {
     try { app.toast("Keeping the plan in your account…"); file = (await api.uploadSketchImport(sid, pic.blob, fileName)).path; }
     catch (e) { app.toast(`${e.message} It is kept in this browser and sent again when you save.`, true); }
   }
+  return { id, key, file };
+}
+
+/** Places the picture: kept in this browser at once, in the account too when the sketch is saved there. One undo step. */
+async function place(app, { pic, name, where, kind, paperMm, fileName }) {
+  const { id, key, file } = await keepPicture(app, pic, fileName);
   // fitted to the screen at first, its centre in the middle of the view; the scale is set next
   const v = app.plan, mmPerPx = Math.min((v.w * 0.8) / (v.s * pic.w), (v.h * 0.8) / (v.s * pic.h));
   let levelId = where.levelId;
