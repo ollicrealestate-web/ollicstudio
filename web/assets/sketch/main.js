@@ -33,6 +33,8 @@ import { planSheet, pdfFromCanvas, planDxf, modelGlb, download, safeName, choose
 import * as THREE from "three";
 import { ElevSketchTool, drawElevSketch } from "./elevsketch.js";
 import { modelIfc } from "./ifc.js";
+import { Pictures, PictureScaleTool, PictureStraightenTool, PictureMoveTool, PictureThicknessTool, boxOf as pictureBox } from "./refimage.js";
+import { importPlan, ACCEPT as PLAN_ACCEPT } from "./importplan.js";
 import { icon } from "./icons.js";
 
 const $ = s => document.querySelector(s);
@@ -165,6 +167,8 @@ app.sketch = null;
 app.sketchChanged = () => { renderRibbon(); renderOptions(); renderProps(); setPrompt(); app.redraw(true); };
 app.buildOpenings3D = (group, THREE, visible) => buildOpenings3D(group, THREE, app, visible);
 app.drawUnderlay = view => drawUnderlay(view, app);
+app.pictures = new Pictures(app);
+app.drawPictures = view => app.pictures.draw(view);
 app.build3D = (v3, THREE) => buildWalls3D(v3, THREE, app);
 app.report3DProblems = list => {
   const key = list.join("|");
@@ -180,6 +184,7 @@ app.extraBoxes = () => [
   // components and reference planes, so Zoom to fit finds them too
   ...app.doc.components.filter(c => c.levelId === app.levelId && c.kind !== "wallSweep").map(c => { try { const o = app.outlineOf(c.id).flatMap(x => x.pts); return o.length ? boxOf(o) : null; } catch { return null; } }).filter(Boolean),
   ...app.doc.referencePlanes.map(r => boxOf([r.a, r.b])),
+  ...app.pictures.boxes(app.levelId),
   ...detailBoxes(app, app.levelId),
 ];
 /** Pick Lines in the 3D view while sketching a sweep or extrusion (on the level or in an elevation). */
@@ -386,6 +391,10 @@ function inlineEdit(box, value, apply) {
 // --------------------------------------------------------------------------- tools
 const TOOLS = {
   select: () => new SelectTool(app),
+  pictureScale: () => new PictureScaleTool(app),
+  pictureStraighten: () => new PictureStraightenTool(app),
+  pictureMove: () => new PictureMoveTool(app),
+  pictureThickness: () => new PictureThicknessTool(app),
   modelLine: () => new LineTool(app, "model"),
   detailLine: () => new LineTool(app, "detail"),
   dimension: () => new DimensionTool(app),
@@ -450,6 +459,16 @@ const RIBBON = [
     { label: "Ollic AI", items: [{ id: "aiComplete", label: "Complete my design", icon: "threed", run: () => app.completeDesign() }] },
     { label: "Model", items: [{ id: "modelLine", label: "Model Line", icon: "line", key: "LI", tool: "modelLine" }] },
     { label: "Work Plane", items: [{ id: "refPlane", label: "Ref Plane", icon: "section", key: "RP", tool: "refPlane" }, { id: "workPlane", label: "Set", icon: "levels", run: () => workPlaneDialog(app, ui) }] },
+  ] },
+  { tab: "Insert", groups: [
+    { label: "Import", items: [{ id: "importPlan", label: "Import Plan", icon: "plan", key: "IP", run: () => $("#planInput").click() }] },
+    { label: "Plan picture", items: [
+      { id: "pictureScale", label: "Set Scale", icon: "scale", key: "PS", tool: "pictureScale" },
+      { id: "pictureStraighten", label: "Straighten", icon: "rotate", key: "PR", tool: "pictureStraighten" },
+      { id: "pictureMove", label: "Move Picture", icon: "move", key: "PM", tool: "pictureMove" },
+      { id: "pictureThickness", label: "Wall Thickness", icon: "wall", key: "PW", tool: "pictureThickness" },
+      { id: "pictures", label: "Pictures", icon: "types", key: "PV", run: () => picturesDialog() },
+    ] },
   ] },
   { tab: "Finishing", groups: [
     { label: "Ollic AI", items: [{ id: "aiComplete2", label: "Complete my design", icon: "threed", run: () => app.completeDesign() }] },
@@ -914,6 +933,10 @@ function pickContext(ev) {
     let curves = app.snapCurves();
     if (app.excludeFromSnap) curves = curves.filter(c => !app.excludeFromSnap.has(c.id));
     snap = findSnap(raw, curves, { radius: app.plan.px(10), from, enabled: app.snapsEnabled, override: app.snapOverride, grid: app.snapsEnabled.has("grid") ? gridStep() : 0 });
+    if ((!snap || snap.kind === "nearest" || snap.kind === "grid") && !app.snapOverride && app.prefs.pictureSnap !== false && !tool.noPictureSnap) {
+      const ps = app.pictures.edgeSnap(raw, app.plan.px(10));
+      if (ps) snap = ps;
+    }
     if (snap) pt = snap.point;
     if (from && (!snap || snap.kind === "nearest" || snap.kind === "grid")) {
       const q = G.constrainAngle(from, raw, { ortho: ev.shiftKey });
@@ -1239,6 +1262,41 @@ function exportDialog() {
   });
 }
 $("#fileImport").onclick = () => $("#importInput").click();
+$("#filePlan").onclick = () => $("#planInput").click();
+$("#planInput").accept = PLAN_ACCEPT;
+$("#planInput").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (f) await importPlan(app, ui, f); };
+/** The level's reference pictures: show or hide, fade, colours, lock, zoom to, remove (each one undoable). */
+function picturesDialog() {
+  const list = app.pictures.onLevel(), lvName = app.doc.levels.find(l => l.id === app.levelId)?.name || "this level";
+  if (!list.length) { app.toast(`No plan pictures on ${lvName}. Import one: Insert > Import Plan.`); return; }
+  const row = r => `<div class="ip-pic" data-id="${esc(r.id)}"><b>${esc(r.name)}</b>
+    <small>${r.scaled ? `1 pixel = ${(+r.mmPerPx).toFixed(2)} mm${Math.abs(r.rotationDeg || 0) > 0.001 ? `, turned ${(+r.rotationDeg).toFixed(2)}°` : ""}` : "Scale not set yet"}${r.file ? "" : " · kept in this browser only until you save to your account"}</small>
+    <label class="check"><input type="checkbox" data-k="visible"${r.visible !== false ? " checked" : ""}> Show</label>
+    <label>Fade <input type="range" data-k="opacity" min="10" max="100" step="5" value="${Math.round((r.opacity ?? 0.5) * 100)}" aria-label="How strongly the picture shows (%)"></label>
+    <label>Colours <select data-k="paper"><option value="dark"${r.paper ? "" : " selected"}>Light lines, like the plan</option><option value="paper"${r.paper ? " selected" : ""}>As on paper</option></select></label>
+    <label class="check"><input type="checkbox" data-k="locked"${r.locked ? " checked" : ""}> Locked (can't be moved or scaled)</label>
+    <div class="row"><button class="btn" type="button" data-act="zoom">Zoom to it</button> <button class="btn" type="button" data-act="remove">Remove</button></div></div>`;
+  openDialog(`<h3>Plan pictures on ${esc(lvName)}</h3><p class="hint">Pictures stay under your drawing to trace over. They are never part of the building: not in 3D, exports or a Buyer page.</p>
+    <div class="ip-pics">${list.map(row).join("")}</div>
+    <label class="check"><input type="checkbox" id="ipSnap"${app.prefs.pictureSnap !== false ? " checked" : ""}> Snap to the pictures' lines while drawing</label>
+    <div class="actions"><button class="btn primary" type="button" id="ipDone">Done</button></div>`, d => {
+    const set = (id, label, fn) => app.commit(label, doc => fn(doc.refImages.find(x => x.id === id)));
+    for (const box of d.querySelectorAll(".ip-pic")) {
+      const id = box.dataset.id;
+      box.querySelector('[data-k="visible"]').onchange = e => set(id, e.target.checked ? "Show picture" : "Hide picture", r => { r.visible = e.target.checked; });
+      const fade = box.querySelector('[data-k="opacity"]');
+      fade.oninput = () => { app.pictures.preview.set(id, fade.value / 100); app.redraw(); };
+      fade.onchange = () => { app.pictures.preview.delete(id); set(id, "Fade picture", r => { r.opacity = fade.value / 100; }); };
+      box.querySelector('[data-k="paper"]').onchange = e => set(id, "Picture colours", r => { r.paper = e.target.value === "paper"; });
+      box.querySelector('[data-k="locked"]').onchange = e => set(id, e.target.checked ? "Lock picture" : "Unlock picture", r => { r.locked = e.target.checked; });
+      box.querySelector('[data-act="zoom"]').onclick = () => { const r = app.doc.refImages.find(x => x.id === id); closeDialog(); app.plan.fit(pictureBox(r)); };
+      box.querySelector('[data-act="remove"]').onclick = () => { closeDialog(); app.commit("Remove picture", doc => { doc.refImages = doc.refImages.filter(x => x.id !== id); }); app.toast("Picture removed. Undo brings it back."); };
+    }
+    d.querySelector("#ipSnap").onchange = e => { app.prefs.pictureSnap = e.target.checked; app.savePrefs(); };
+    d.querySelector("#ipDone").onclick = () => closeDialog();
+  });
+}
+app.picturesDialog = picturesDialog;
 $("#importInput").onchange = async e => {
   const f = e.target.files[0]; e.target.value = "";
   if (!f) return;

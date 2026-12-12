@@ -89,6 +89,7 @@ export function deleteLevel(doc, levelId) {
   doc.openings = (doc.openings || []).filter(o => !gone.has(o.hostWallId));
   doc.lines = doc.lines.filter(l => l.levelId !== levelId);
   doc.floors = (doc.floors || []).filter(f => f.levelId !== levelId);
+  doc.refImages = (doc.refImages || []).filter(r => r.levelId !== levelId);   // its reference pictures go with it
   // walls that went up to this level keep their current height, now unconnected
   for (const w of doc.walls) if (w.topLevelId === levelId) {
     const { z0, z1 } = wallHeights(doc, w);

@@ -74,6 +74,17 @@ export const api = {
   listSketches: () => request("GET", "/sketches"),
   createSketch: body => request("POST", "/sketches", body),
   getSketch: id => request("GET", `/sketches/${id}`),
+  // Ollic Sketch, Import plan: the plans kept privately with a sketch
+  uploadSketchImport: (sketchId, blob, name, onProgress) => { const f = new FormData(); f.append("file", blob, name); f.append("name", name); return postForm(`/sketches/${sketchId}/imports`, f, onProgress, "The plan could not be kept"); },
+  sketchImportFile: async (sketchId, path) => {
+    const token = await accessToken();
+    if (!token) throw new ApiError(401, "Sign in to continue.");
+    const res = await fetch(`${base()}/sketches/${sketchId}/imports/file?path=${encodeURIComponent(path)}`, { headers: { Authorization: `Bearer ${token}` } }).catch(() => null);
+    if (!res) throw new ApiError(0, "Could not reach the Ollic server. Check your connection and try again.");
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).detail || "The plan could not be fetched.");
+    return res.blob();
+  },
+  deleteSketchImport: (sketchId, path) => request("DELETE", `/sketches/${sketchId}/imports?path=${encodeURIComponent(path)}`),
   updateSketch: (id, body) => request("PUT", `/sketches/${id}`, body),
   deleteSketch: id => request("DELETE", `/sketches/${id}`),
   // Ollic AI in Sketch ("Complete my design")

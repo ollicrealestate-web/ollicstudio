@@ -11,6 +11,7 @@ Everything the browser loads is served from our own server (no CDN at runtime). 
 | `mp4-muxer/` | Writes MP4 videos in the browser | | MIT (`mp4-muxer/LICENSE`) |
 | `archivo/` | Typeface | | SIL Open Font Licence |
 | `heic2any/` | Opens iPhone (HEIC) photos in browsers that cannot, loaded only then | 0.0.4 | MIT; it contains libheif, LGPL-3.0, kept as this separate, replaceable file |
+| `pdfjs/` | Reads PDF pages in the browser (Ollic Sketch: Import plan), loaded only then. The legacy build, for older phone browsers; with its standard fonts, character maps and image decoders | 6.2.108 | Apache-2.0 (`pdfjs/LICENSE`); the fonts and decoders keep their own licence files in their folders |
 
 Material textures (`web/assets/materials/tex/`) are from ambientCG, CC0 1.0 (public domain). The source page, author
 and licence of every texture set are recorded in `web/assets/materials/tex/sources.json`. They are fetched by
