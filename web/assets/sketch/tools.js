@@ -19,7 +19,7 @@ const mmText = v => String(Math.round(v));
 // ------------------------------------------------------------------ Select / Modify
 /** Copies of the editable collections, so a live drag preview can be undone exactly. */
 // every collection a drag can move: each step starts again from the snapshot, so nothing moves twice
-const DRAGGED = ["walls", "lines", "openings", "floors", "roofs", "components", "dimensions", "texts", "referencePlanes"];
+const DRAGGED = ["walls", "lines", "openings", "floors", "roofs", "components", "dimensions", "texts", "referencePlanes", "refImages"];
 function snapshot(doc) { return Object.fromEntries(DRAGGED.map(k => [k, JSON.stringify(doc[k])])); }
 function restore(doc, snap) { for (const k of DRAGGED) doc[k] = JSON.parse(snap[k]); }
 /** Dragging a straight wall's end also drags the ends of walls joined there. */
@@ -55,6 +55,12 @@ export class SelectTool {
       }
     }
     const hit = app.hoverCandidate();
+    // inside a plan picture (not on its edge): the click selects it, a drag is still a selection window
+    if (hit && !app.hoverPicEdge && (app.doc.refImages || []).some(r => r.id === hit)) {
+      if (!(c.ev.ctrlKey || c.ev.metaKey || c.ev.shiftKey)) { app.selection.clear(); app.selection.add(hit); app.selectionChanged(); }
+      this.drag = { kind: "rubber", a: c.raw, b: c.raw, sx: c.sx, sy: c.sy, add: false, remove: false, pic: hit };
+      return;
+    }
     if (hit) {
       const ev = c.ev;
       const ids = hit.startsWith("chain:") ? app.chainOf(hit.slice(6)) : [hit];
@@ -74,8 +80,8 @@ export class SelectTool {
     if (!d) { app.updateHover(c); return; }
     if (d.kind === "rubber") { d.b = c.raw; app.rubber = { a: d.a, b: d.b }; app.redraw(); return; }
     if (d.kind === "maybeMove" && Math.hypot(c.sx - d.sx, c.sy - d.sy) > 5) {
-      const ids = [...app.selection].filter(id => !app.lookup(id)?.pinned);
-      if (!ids.length) { app.toast("Pinned elements cannot move. Unpin them first."); this.drag = null; return; }
+      const ids = [...app.selection].filter(id => { const el = app.lookup(id); return !el?.pinned && !((app.doc.refImages || []).includes(el) && el.locked); });
+      if (!ids.length) { app.toast([...app.selection].some(id => (app.doc.refImages || []).some(r => r.id === id)) ? "The picture is locked. Unlock it in Properties to move it." : "Pinned elements cannot move. Unpin them first."); this.drag = null; return; }
       d.kind = "move"; d.ids = ids; d.snap = snapshot(app.doc);
       app.excludeFromSnap = new Set(ids);
     }
@@ -102,7 +108,7 @@ export class SelectTool {
       const r = { x0: Math.min(d.a.x, d.b.x), y0: Math.min(d.a.y, d.b.y), x1: Math.max(d.a.x, d.b.x), y1: Math.max(d.a.y, d.b.y) };
       if (r.x1 - r.x0 > app.plan.px(3) || r.y1 - r.y0 > app.plan.px(3)) {
         const ids = app.elementsInRect(r, d.b.x < d.a.x);
-        if (!d.add && !d.remove) app.selection.clear();
+        if (!d.add && !d.remove && !(d.pic && !ids.length)) app.selection.clear();
         for (const id of ids) d.remove ? app.selection.delete(id) : app.selection.add(id);
       }
       app.selectionChanged();

@@ -33,7 +33,7 @@ import { planSheet, pdfFromCanvas, planDxf, modelGlb, download, safeName, choose
 import * as THREE from "three";
 import { ElevSketchTool, drawElevSketch } from "./elevsketch.js";
 import { modelIfc } from "./ifc.js";
-import { Pictures, PictureScaleTool, PictureStraightenTool, PictureMoveTool, PictureThicknessTool, boxOf as pictureBox } from "./refimage.js";
+import { Pictures, PictureScaleTool, PictureStraightenTool, PictureMoveTool, PictureThicknessTool, boxOf as pictureBox, corners as pictureCorners, sizeOf as pictureSize, resize as resizePicture, parseLength } from "./refimage.js";
 import { importPlan, ACCEPT as PLAN_ACCEPT } from "./importplan.js";
 import { reportDialog as importReportDialog, drawImportIssues } from "./importdxf.js";
 import { initAutoConvert, startAutoConvert } from "./autoconvertui.js";
@@ -116,6 +116,7 @@ app.translateWithJoins = (doc, ids, delta) => {
   const ends = moved.flatMap(w => [w.a, w.b]).map(p => ({ ...p }));
   for (const id of ids) {
     const el = findById(doc, id)?.el; if (!el) continue;
+    if ((doc.refImages || []).includes(el)) { if (!el.locked) { el.x += delta.x; el.y += delta.y; } continue; }   // a plan picture
     const o = doc.openings.find(x => x.id === id);
     if (o) { if (!set.has(o.hostWallId)) moveOpening(doc, o, translation(delta), { wallAxis: OP.wallAxis }); continue; }
     const comp = doc.components.find(x => x.id === id);
@@ -305,6 +306,15 @@ app.updateHover = c => {
   cands.push(...openingsAt(app, c.raw));
   if (!app.sketch) cands.push(...floorsAt(app, c.raw, tol), ...roofsAt(app, c.raw, tol), ...componentsAt(app, c.raw, tol), ...detailsAt(app, c.raw, tol), ...annotationsAt(app, c.raw, tol));
   const list = cands.filter(x => x.d <= tol).sort((a, b) => a.d - b.d).map(x => x.id);
+  // a plan picture, when nothing of the building is under the pointer: by its edge, or anywhere on it
+  app.hoverPicEdge = false;
+  if (!list.length && !app.sketch && app.tool?.name === "select") {
+    for (const r of app.pictures.shown().slice().reverse()) {
+      const pts = pictureCorners(r);
+      let d = Infinity; for (let i = 0; i < 4; i++) d = Math.min(d, G.projectOnSegment(c.raw, pts[i], pts[(i + 1) % 4]).dist);
+      if (d <= tol || G.pointInPolygon(c.raw, pts)) { list.push(r.id); app.hoverPicEdge = d <= tol; break; }
+    }
+  }
   // Tab can also pick the whole chain of joined walls under the cursor
   const first = list[0];
   if (first && app.chainOf(first).length > 1) list.push(`chain:${first}`);
@@ -676,6 +686,7 @@ function renderProps() {
     return;
   }
   const els = ids.map(app.lookup);
+  if (els.length === 1 && (app.doc.refImages || []).includes(els[0])) { pictureProps(els[0]); return; }
   if (els.every(e => app.doc.components.some(c => c.id === e.id) || app.doc.referencePlanes.some(r => r.id === e.id))) { box.innerHTML = componentProps(app, ids, esc); wireComponentProps(app, ids, renderProps); return; }
   if (els.every(e => app.doc.details.some(d => d.id === e.id))) { box.innerHTML = detailProps(app, ids, esc); wireDetailProps(app, ids, renderProps); return; }
   if (els.every(e => app.doc.floors.some(f => f.id === e.id))) { box.innerHTML = floorProps(app, ids, esc); wireFloorProps(app, ids, renderProps, ui); return; }
@@ -879,12 +890,49 @@ function setPrompt() {
   const t = $("#statusTyped"); t.hidden = !app.typed; t.textContent = app.typed ? `${app.typed} mm  ⏎` : "";
 }
 
+/** A selected plan picture: its real width and length (typed), proportions, fade, colours, lock, scale, delete. */
+function pictureProps(r) {
+  app.picKeep ??= new Map();   // Keep proportions, as last ticked for each picture
+  const box = $("#props"), z = pictureSize(r), id = r.id, keep = app.picKeep.get(r.id) ?? !r.mmPerPxY;
+  box.innerHTML = `<div class="ptype"><div class="row"><span>Plan picture</span><span>${r.locked ? "Locked" : ""}</span></div><input readonly value="${esc(r.name)}" aria-label="Picture"></div>
+    <div class="pgroup">Size on the plan</div>
+    <div class="prow"><span>Width (across)</span><input id="ppW" type="number" min="100" step="1" value="${Math.round(z.w)}" aria-label="Width across, mm"${r.locked ? " readonly" : ""}></div>
+    <div class="prow"><span>Length (up and down)</span><input id="ppL" type="number" min="100" step="1" value="${Math.round(z.l)}" aria-label="Length up and down, mm"${r.locked ? " readonly" : ""}></div>
+    <label class="prow check"><span>Keep proportions</span><input id="ppKeep" type="checkbox"${keep ? " checked" : ""}${r.locked ? " disabled" : ""}></label>
+    <div class="pnote">${r.locked ? "Locked: unlock it to change its size or move it." : r.scaled ? "Type the real width or length (mm). With Keep proportions on, the other follows." : "Its scale is not set yet: type its real width or length (mm), or use Set Scale (PS) with a length you know."}</div>
+    <div class="pgroup">Display</div>
+    <div class="prow"><span>Fade</span><input id="ppFade" type="range" min="10" max="100" step="5" value="${Math.round((r.opacity ?? 0.5) * 100)}" aria-label="How strongly the picture shows (%)"></div>
+    <div class="prow"><span>Colours</span><select id="ppPaper"><option value="dark"${r.paper ? "" : " selected"}>Light lines, like the plan</option><option value="paper"${r.paper ? " selected" : ""}>As on paper</option></select></div>
+    <label class="prow check"><span>Locked</span><input id="ppLock" type="checkbox"${r.locked ? " checked" : ""}></label>
+    <div class="prow"><button class="btn" type="button" id="ppScale"${r.locked ? " disabled" : ""}>Set Scale…</button><button class="btn danger" type="button" id="ppDel">Delete picture</button></div>
+    <div class="pnote">Drag its edge to move it. Delete removes it (Undo brings it back); what you traced stays.</div>`;
+  const set = (label, fn) => app.commit(label, doc => fn(doc.refImages.find(x => x.id === id)));
+  const size = which => {
+    const w = +$("#ppW").value, l = +$("#ppL").value, cur = pictureSize(app.lookup(id));
+    if (!(w >= 100 && l >= 100 && w <= 1e7 && l <= 1e7)) { app.toast("Type a size of at least 100 mm.", true); renderProps(); return; }
+    if ($("#ppKeep").checked) { const k = which === "w" ? w / cur.w : l / cur.l; set("Picture size", x => resizePicture(x, cur.w * k)); }
+    else set("Picture size", x => resizePicture(x, w, l));
+    renderProps();
+  };
+  $("#ppW").onchange = () => size("w");
+  $("#ppL").onchange = () => size("l");
+  $("#ppKeep").onchange = e => { app.picKeep.set(id, e.target.checked); if (e.target.checked && app.lookup(id).mmPerPxY) { set("Keep picture proportions", x => resizePicture(x, pictureSize(x).w)); renderProps(); } };
+  const fade = $("#ppFade");
+  fade.oninput = () => { app.pictures.preview.set(id, fade.value / 100); app.redraw(); };
+  fade.onchange = () => { app.pictures.preview.delete(id); set("Fade picture", x => { x.opacity = fade.value / 100; }); };
+  $("#ppPaper").onchange = e => set("Picture colours", x => { x.paper = e.target.value === "paper"; });
+  $("#ppLock").onchange = e => { set(e.target.checked ? "Lock picture" : "Unlock picture", x => { x.locked = e.target.checked; }); renderProps(); };
+  $("#ppScale").onclick = () => app.setTool("pictureScale");
+  $("#ppDel").onclick = () => deleteSelection();
+}
+
 // --------------------------------------------------------------------------- editing commands
 function deleteSelection() {
   const ids = [...app.selection].filter(id => app.lookup(id));
   if (!ids.length) { app.toast("Select something to delete."); return; }
   const pinned = ids.filter(id => app.lookup(id).pinned);
   if (pinned.length) { app.toast("Pinned elements cannot be deleted. Unpin them first.", true); return; }
+  const pics = ids.filter(id => (app.doc.refImages || []).some(r => r.id === id));
   app.commit("Delete", doc => {
     doc.lines = doc.lines.filter(l => !ids.includes(l.id));
     doc.walls = doc.walls.filter(w => !ids.includes(w.id));
@@ -898,7 +946,9 @@ function deleteSelection() {
     doc.openings = doc.openings.filter(o => !ids.includes(o.id) && !ids.includes(o.hostWallId));
     doc.tags = doc.tags.filter(t => !ids.includes(t.id) && doc.openings.some(o => o.id === t.hostId));
     doc.constraints = (doc.constraints || []).filter(k => !ids.includes(k.ref) && !ids.includes(k.el));
+    doc.refImages = (doc.refImages || []).filter(r => !ids.includes(r.id));
   });
+  if (pics.length) app.toast(pics.length === ids.length ? "Picture removed. What you traced stays; Undo brings the picture back." : "Deleted, with the picture. Undo brings them back.");
   app.selection.clear(); app.selectionChanged();
 }
 function setPinned(on) {
@@ -938,7 +988,9 @@ function pickContext(ev) {
     let curves = app.snapCurves();
     if (app.excludeFromSnap) curves = curves.filter(c => !app.excludeFromSnap.has(c.id));
     snap = findSnap(raw, curves, { radius: app.plan.px(10), from, enabled: app.snapsEnabled, override: app.snapOverride, grid: app.snapsEnabled.has("grid") ? gridStep() : 0 });
-    if ((!snap || snap.kind === "nearest" || snap.kind === "grid") && !app.snapOverride && app.prefs.pictureSnap !== false && !tool.noPictureSnap) {
+    // (not while a picture itself is being moved: it would snap to its own lines as they move)
+    const movingPic = app.excludeFromSnap && (app.doc.refImages || []).some(r => app.excludeFromSnap.has(r.id));
+    if ((!snap || snap.kind === "nearest" || snap.kind === "grid") && !app.snapOverride && app.prefs.pictureSnap !== false && !tool.noPictureSnap && !movingPic) {
       const ps = app.pictures.edgeSnap(raw, app.plan.px(10));
       if (ps) snap = ps;
     }

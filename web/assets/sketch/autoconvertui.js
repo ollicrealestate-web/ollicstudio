@@ -218,11 +218,12 @@ async function run(app, ui, picId, S, T) {
   const r0 = app.doc.refImages.find(x => x.id === picId), origOf = (u, v) => { const q = toOrigT(u, v); return T.back(q.x, q.y); };
   const M0 = (u, v) => { const q = origOf(u, v); return pxToModel(r0, q.x, q.y); };
   const c0 = M0(Pw / 2, Ph / 2), e0 = M0(0, Ph / 2), e1 = M0(Pw, Ph / 2);
-  const mmPerPx = Math.hypot(e1.x - e0.x, e1.y - e0.y) / Pw;
+  const mmPerPx = Math.hypot(e1.x - e0.x, e1.y - e0.y) / Pw, v0 = M0(Pw / 2, 0), v1 = M0(Pw / 2, Ph), mmPerPxV = Math.hypot(v1.x - v0.x, v1.y - v0.y) / Ph;
   const kept = await keepPicture(app, { blob, bmp: await createImageBitmap(Pc), w: Pw, h: Ph }, `${(r0.name || "plan").replace(/[^\w-]+/g, "-").slice(0, 60)}-prepared.png`);
   const keepScale = !S.warp && r0.scaled;
   app.commit("Prepare plan picture", doc => {
     const r = doc.refImages.find(x => x.id === picId);
+    if (Math.abs(mmPerPxV - mmPerPx) / mmPerPx > 1e-3) r.mmPerPxY = mmPerPxV; else delete r.mmPerPxY;   // a width and length typed apart stay so
     Object.assign(r, { key: kept.key, file: kept.file, pxW: Pw, pxH: Ph, mmPerPx, x: c0.x, y: c0.y, rotationDeg: Math.round((r.rotationDeg || 0) / 90) * 90, scaled: keepScale, prepared: { lean: S.straighten ? S.lean : 0, warp: S.warp } });
   });
 
