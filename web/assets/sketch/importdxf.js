@@ -8,11 +8,12 @@ import { makeOpening, checkOpening } from "./openings.js";
 import { makeText } from "./annotate.js";
 import { ROLES, guessRoles } from "./linestowalls.js";
 import { keepPicture } from "./importplan.js";
+import { checkDimensions } from "./pdfvector.js";
 
 const UNIT_LIST = [["mm", 1, "millimetres"], ["cm", 10, "centimetres"], ["m", 1000, "metres"], ["in", 25.4, "inches"], ["ft", 304.8, "feet"]];
 const ROLE_NAMES = { walls: "Walls", doors: "Doors", windows: "Windows", columns: "Columns", dimensions: "Dimensions", text: "Room names and text",
   furniture: "Furniture and fittings", grid: "Grid lines", other: "Other (look at it)", ignore: "Leave out" };
-const FAR = 100000;   // a drawing more than 100 m from its origin is moved to the origin
+const FAR = 1000000;   // a drawing more than 1 km from its origin is moved to the origin
 const fmt = n => Math.round(n).toLocaleString("en-GB");
 
 /** A worker that reads and converts the drawing; on the page itself if workers are not available. */
@@ -27,7 +28,7 @@ async function inPage() {   // the same messages, worked out on the page (slower
     post(m, reply) {
       setTimeout(() => {
         try {
-          if (m.op === "read") { drawing = readDxf(m.text); const { segs, arcs, texts, dims, inserts, ...info } = drawing; reply({ op: "read", info: { ...info, preview: { segs: segs.slice(0, 20000).map(s => [s.a.x, s.a.y, s.b.x, s.b.y]), arcs: arcs.slice(0, 4000).map(a => [a.c.x, a.c.y, a.r, a.start, a.sweep]) } } }); }
+          if (m.op === "read" || m.op === "load") { drawing = m.op === "load" ? m.drawing : readDxf(m.text); const { segs, arcs, texts, dims, inserts, ...info } = drawing; reply({ op: "read", info: { ...info, preview: { segs: segs.slice(0, 20000).map(s => [s.a.x, s.a.y, s.b.x, s.b.y]), arcs: arcs.slice(0, 4000).map(a => [a.c.x, a.c.y, a.r, a.start, a.sweep]) } } }); }
           else {
             const d = scaleTo(drawing, m.toMm), R = m.region, keep = p => !R || (p.x >= R.x0 && p.x <= R.x1 && p.y >= R.y0 && p.y <= R.y1);
             reply({ op: "convert", result: m.trace ? null : linesToWalls(d, m), lines: { segs: d.segs.filter(s => keep(s.a) || keep(s.b)).map(s => [s.a.x, s.a.y, s.b.x, s.b.y]), arcs: d.arcs.filter(a => keep(a.c)).map(a => [a.c.x, a.c.y, a.r, a.start, a.sweep]), texts: d.texts.filter(t => keep(t.p)).map(t => [t.p.x, t.p.y, t.h, t.rot || 0, t.text]) } });
@@ -48,17 +49,26 @@ function ask(w, m, onProgress) {
 
 /** The whole import, from a DXF file. Returns the reference picture's id, or null. */
 export async function importDxf(app, ui, file) {
+  return importDrawing(app, ui, { name: file.name.replace(/\.[A-Za-z0-9]{1,5}$/, "") || "Drawing", message: { op: "read", text: await file.text() } });
+}
+
+/** A CAD-made PDF page, already read into lines (pdfvector.js): the same steps, with a scale in place of units. */
+export async function importPdfDrawing(app, ui, drawing, name, extra = {}) {
+  return importDrawing(app, ui, { name, message: { op: "load", drawing }, pdf: { ...extra, drawing } });
+}
+
+async function importDrawing(app, ui, { name, message, pdf = null }) {
   const busy = progressDialog(app, ui, "Reading the drawing…");
   let w = startWorker() || await inPage();
   let info;
-  try { info = (await ask(w, { op: "read", text: await file.text() }, busy.set)).info; }
+  try { info = (await ask(w, message, busy.set)).info; }
   catch (e) {
-    if (!w.post) { w.terminate(); w = await inPage(); try { info = (await ask(w, { op: "read", text: await file.text() }, busy.set)).info; } catch (e2) { e = e2; } }
-    if (!info) { busy.close(); app.toast(`This DXF file could not be read: ${e.message}`, true); return null; }
+    if (!w.post) { w.terminate(); w = await inPage(); try { info = (await ask(w, message, busy.set)).info; } catch (e2) { e = e2; } }
+    if (!info) { busy.close(); app.toast(`This drawing could not be read: ${e.message}`, true); return null; }
   }
   busy.close();
-  if (!info.box) { w.terminate(); app.toast("There is nothing drawn in this DXF file's model space.", true); return null; }
-  const name = file.name.replace(/\.[A-Za-z0-9]{1,5}$/, "") || "Drawing";
+  if (!info.box) { w.terminate(); app.toast(pdf ? "There are no lines on this page." : "There is nothing drawn in this DXF file's model space.", true); return null; }
+  if (pdf) info.pdf = pdf;
   const choice = await optionsDialog(app, ui, info, name);
   if (!choice) { w.terminate(); return null; }
 
@@ -91,7 +101,9 @@ function optionsDialog(app, ui, info, name) {
       <div class="ip-dxf">
         <div class="ip-dxfpic"><canvas id="ipPrev" width="360" height="240"></canvas><small id="ipRegionNote">The whole drawing is imported. Drag a box on the picture to import only part of it.</small><button class="btn" type="button" id="ipWhole" hidden>Whole drawing</button></div>
         <div>
-          <label>The drawing is in <select id="ipUnits">${UNIT_LIST.map(([u, , n]) => `<option value="${u}"${u === info.units ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+          ${info.pdf ? `<label>Drawn at a scale of 1 : <input type="number" id="ipScale" min="1" max="5000" step="1" value="${info.pdf.scale || 100}"></label>
+          <p class="hint">${info.pdf.scaleFrom === "sheet" ? `1:${info.pdf.scale} is written on the sheet.` : info.pdf.scaleFrom === "dimensions" ? `No scale is written on the sheet; its dimensions point to 1:${info.pdf.scale}.` : `<span class="ip-warn">No scale was found on the sheet. Type it, or choose "Trace over it instead" and set it from a length you know.</span>`} Paper: ${esc(info.pdf.paper || "")}.</p>`
+          : `<label>The drawing is in <select id="ipUnits">${UNIT_LIST.map(([u, , n]) => `<option value="${u}"${u === info.units ? " selected" : ""}>${n}</option>`).join("")}</select></label>`}
           <p class="hint" id="ipSize"></p>
           ${info.unitsGuessed ? `<p class="hint ip-warn">The file does not say its units; this is a guess from its size. Check the size above.</p>` : ""}
           <label>Put it on <select id="ipLevel">${lvs.map(l => `<option value="${esc(l.id)}"${l.id === app.levelId ? " selected" : ""}>${esc(l.name)}</option>`).join("")}${full ? "" : `<option value="new">A new level above the top one</option>`}</select></label>
@@ -117,11 +129,11 @@ function optionsDialog(app, ui, info, name) {
         const R = drag || region;
         if (R) { const [u0, v0] = toPx(R.x0, R.y1), [u1, v1] = toPx(R.x1, R.y0); g.fillStyle = "rgba(240,140,40,.15)"; g.fillRect(u0, v0, u1 - u0, v1 - v0); g.strokeStyle = "#e07b22"; g.lineWidth = 2; g.strokeRect(u0, v0, u1 - u0, v1 - v0); }
       };
-      const units = () => UNIT_LIST.find(u => u[0] === d.querySelector("#ipUnits").value);
+      const units = () => info.pdf ? ["paper", Math.max(1, +d.querySelector("#ipScale").value || 1)] : UNIT_LIST.find(u => u[0] === d.querySelector("#ipUnits").value);
       const size = () => {
         const R = region || B, f = units()[1], wm = ((R.x1 - R.x0) * f) / 1000, hm = ((R.y1 - R.y0) * f) / 1000;
         const odd = Math.max(wm, hm) < 3 || Math.max(wm, hm) > 500;
-        d.querySelector("#ipSize").innerHTML = `${region ? "The part chosen" : "The drawing"} is ${wm.toLocaleString("en-GB", { maximumFractionDigits: 2 })} m by ${hm.toLocaleString("en-GB", { maximumFractionDigits: 2 })} m.${odd ? ` <b>That is an unusual size for a building: check the units.</b>` : ""}`;
+        d.querySelector("#ipSize").innerHTML = `${region ? "The part chosen" : "The drawing"} is ${wm.toLocaleString("en-GB", { maximumFractionDigits: 2 })} m by ${hm.toLocaleString("en-GB", { maximumFractionDigits: 2 })} m.${odd ? ` <b>That is an unusual size for a building: check the ${info.pdf ? "scale" : "units"}.</b>` : ""}`;
       };
       const at = e => { const r = cv.getBoundingClientRect(); return toDw(((e.clientX - r.left) * cv.width) / r.width, ((e.clientY - r.top) * cv.height) / r.height); };
       cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); const p = at(e); drag = { p, x0: p.x, y0: p.y, x1: p.x, y1: p.y }; };
@@ -132,12 +144,13 @@ function optionsDialog(app, ui, info, name) {
         drag = null; paint(); size();
       };
       d.querySelector("#ipWhole").onclick = () => { region = null; d.querySelector("#ipWhole").hidden = true; d.querySelector("#ipRegionNote").textContent = "The whole drawing is imported. Drag a box on the picture to import only part of it."; paint(); size(); };
-      d.querySelector("#ipUnits").onchange = size;
+      if (info.pdf) d.querySelector("#ipScale").oninput = size; else d.querySelector("#ipUnits").onchange = size;
       d.querySelector("#ipLevel").onchange = e => { d.querySelector("#ipNewRow").hidden = e.target.value !== "new"; };
       d.querySelector("#ipCancel").onclick = () => { ui.closeDialog(); resolve(null); };
       const go = trace => {
         const lv = d.querySelector("#ipLevel").value, h = +d.querySelector("#ipHeight").value;
         if (lv === "new" && !(h >= 2000 && h <= 10000)) { app.toast("Give the new level a height between 2,000 and 10,000 mm.", true); return; }
+        if (info.pdf && !(+d.querySelector("#ipScale").value >= 1)) { app.toast("Type the drawing's scale, for example 100 for 1:100.", true); return; }
         for (const s of d.querySelectorAll("[data-layer]")) roles[s.dataset.layer] = s.value;
         if (!trace && !Object.values(roles).some(r => r !== "ignore")) { app.toast("Every layer is set to Leave out.", true); return; }
         app.prefs.dxfRoles = { ...(app.prefs.dxfRoles || {}), ...roles };
@@ -236,6 +249,8 @@ async function apply(app, ui, { name, info, choice, result, lines }) {
     }
     for (const r of result.rooms.slice(0, 400)) { doc.texts.push(makeText(levelId, M(r.p), r.text)); report.made.rooms++; }
     report.issues.push(...result.issues.map(i => ({ ...i, at: M(i.at) })));
+    if (info.pdf) for (const o of checkDimensions(info.pdf.drawing, choice.toMm).off.slice(0, 50))
+      report.issues.push({ kind: "dim", text: `The dimension "${o.text}" measures ${fmt(o.reads)} mm at 1:${choice.toMm}: more than 1% off. Check the scale.`, at: M({ x: o.at.x * choice.toMm, y: o.at.y * choice.toMm }) });
     return true;
   });
   if (!ok) return null;
@@ -260,7 +275,7 @@ export function reportDialog(app, ui) {
   const esc = ui.esc, m = r.made;
   const rows = (r.stats?.byThickness || []).slice(0, 8).map(t => `<tr><td>${fmt(t.thickness)} mm</td><td>${(t.length / 1000).toLocaleString("en-GB", { maximumFractionDigits: 1 })} m</td></tr>`).join("");
   ui.openDialog(`<h3>Imported: ${esc(r.name)}</h3>
-    <p><b>${fmt(m.walls)}</b> walls, <b>${fmt(m.doors)}</b> doors, <b>${fmt(m.windows)}</b> windows${m.columns ? `, <b>${fmt(m.columns)}</b> columns` : ""}${m.rooms ? `, <b>${fmt(m.rooms)}</b> room names` : ""}.${m.types ? ` ${fmt(m.types)} new types were added (named "imported").` : ""}</p>
+    <p>${[[m.walls, "wall"], [m.doors, "door"], [m.windows, "window"], [m.columns, "column"], [m.rooms, "room name"]].filter(([n], i) => i < 3 || n).map(([n, w]) => `<b>${fmt(n)}</b> ${w}${n === 1 ? "" : "s"}`).join(", ")}.${m.types ? ` ${fmt(m.types)} new types were added (named "imported").` : ""}</p>
     ${rows ? `<table class="ip-table"><tr><th>Wall thickness</th><th>Length</th></tr>${rows}</table>` : ""}
     ${r.far ? `<p class="hint">The drawing was far from its origin, so it was moved: its lower-left corner is now at 0,0.</p>` : ""}
     <p class="hint">The drawing is under the plan, locked, so you can compare. Show, hide or fade it in Insert &gt; Pictures. One Undo takes the whole import away.</p>

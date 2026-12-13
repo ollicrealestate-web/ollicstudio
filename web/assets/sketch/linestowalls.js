@@ -383,10 +383,11 @@ export function linesToWalls(drawing, opts = {}) {
     .filter((c, i, arr) => arr.findIndex(x => Math.hypot(x.c.x - c.c.x, x.c.y - c.c.y) < 5) === i);
 
   // room names: words inside the building (not dimensions)
-  const rooms = (drawing.texts || []).filter(t => inRegion(t.p) && !["dimensions", "ignore", "grid"].includes(role(t.layer)) && /[a-z]/i.test(t.text) && t.text.length <= 40).map(t => ({ text: t.text, p: t.p }));
+  let rooms = (drawing.texts || []).filter(t => inRegion(t.p) && !["dimensions", "ignore", "grid"].includes(role(t.layer)) && /[a-z]/i.test(t.text) && t.text.length <= 40).map(t => ({ text: t.text, p: t.p }));
 
   // things to look at
   const env = out.length ? out.reduce((b, w) => ({ x0: Math.min(b.x0, w.a.x, w.b.x), y0: Math.min(b.y0, w.a.y, w.b.y), x1: Math.max(b.x1, w.a.x, w.b.x), y1: Math.max(b.y1, w.a.y, w.b.y) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }) : null;
+  if (env) rooms = rooms.filter(t => t.p.x > env.x0 && t.p.x < env.x1 && t.p.y > env.y0 && t.p.y < env.y1);   // inside the building, not the title block
   for (const r of runs) {
     for (const i of minus(r.iv, r.claimed).filter(i => i[1] - i[0] >= 1000)) {
       const mid = at(r.th, r.rho, (i[0] + i[1]) / 2);
