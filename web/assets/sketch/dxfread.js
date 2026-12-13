@@ -184,6 +184,14 @@ export function readDxf(text, { onProgress } = {}) {
   }
   onProgress?.(0.5);
   walk(sec.ENTITIES, I, null, null, 0);
+  // entities with unreadable numbers are left out (and counted)
+  const ok = p => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+  const before = sink.segs.length + sink.arcs.length + sink.texts.length;
+  sink.segs = sink.segs.filter(q => ok(q.a) && ok(q.b));
+  sink.arcs = sink.arcs.filter(q => ok(q.c) && Number.isFinite(q.r) && Number.isFinite(q.start) && Number.isFinite(q.sweep));
+  sink.texts = sink.texts.filter(q => ok(q.p));
+  const bad = before - (sink.segs.length + sink.arcs.length + sink.texts.length);
+  if (bad) sink.unsupported["unreadable"] = bad;
   // the drawing's size, for guessing its units and for the reference picture
   const xs = [], ys = [];
   for (const s of sink.segs) { xs.push(s.a.x, s.b.x); ys.push(s.a.y, s.b.y); }
@@ -202,7 +210,7 @@ export function readDxf(text, { onProgress } = {}) {
   }
   onProgress?.(1);
   return { units, toMm, unitsGuessed, layers: [...layers].map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count),
-    ...sink, box, counts: { segs: sink.segs.length, arcs: sink.arcs.length, texts: sink.texts.length, inserts: sink.inserts.length } };
+    ...sink, box, counts: { segs: sink.segs.length, arcs: sink.arcs.length, texts: sink.texts.length, inserts: sink.inserts.length, dims: sink.dims.length } };
 }
 
 /** Everything in millimetres (the reader keeps the drawing's own units until the units are confirmed). */

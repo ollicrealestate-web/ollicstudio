@@ -172,3 +172,20 @@ test("a big drawing converts quickly", () => {
   assert.ok(r.walls.length >= 100);
   assert.ok(performance.now() - t < 5000, `took ${Math.round(performance.now() - t)} ms`);
 });
+
+test("a window's written size sets its height; the drawing's dimensions can come too", () => {
+  const DIM = (layer, ax, ay, bx, by, px, py, v) => ["0", "DIMENSION", "8", layer, "13", ax, "23", ay, "14", bx, "24", by, "11", px, "21", py, "42", v, "1", "<>"].map(String);
+  const faces = [[0, 0, 2000, 0], [3500, 0, 8000, 0], [0, 200, 2000, 200], [3500, 200, 8000, 200], [2000, 0, 2000, 200], [3500, 0, 3500, 200], [2000, 80, 3500, 80], [2000, 120, 3500, 120]];
+  const text = dxf({ units: 4, entities: [...lines("A-WALL", faces), TEXT("A-TEXT", 2300, -500, 150, "W2 1500x2100"),
+    DIM("A-DIM", 0, 0, 8000, 300, 4000, -1200, 8000)] });
+  const d = readDxf(text);
+  assert.equal(d.counts.dims, 1);
+  const r = convert(d);
+  const w = r.openings.find(o => o.kind === "window");
+  assert.ok(w && w.width === 1500 && w.height === 2100, JSON.stringify(r.openings));
+  assert.ok(w.newType && w.newType.height === 2100 && /1500x2100/.test(w.newType.name), "no 1500 x 2100 type yet: a new one is made with that height");
+  // the dimension measures 8,000 along x (its second point is higher up): brought along x, its line 1,200 below
+  assert.equal(r.dims.length, 1);
+  assert.deepEqual(r.dims[0].a, { x: 0, y: 0 }); assert.deepEqual(r.dims[0].b, { x: 8000, y: 0 });
+  assert.ok(Math.abs(Math.abs(r.dims[0].offset) - 1200) < 1e-6);
+});

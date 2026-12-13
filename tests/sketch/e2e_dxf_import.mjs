@@ -54,12 +54,13 @@ writeFileSync(join(OUT, "dxf_import", "roundtrip.dxf"), made.dxf);
 check(made.dxf.length > 1000, `the house exports as a DXF plan (${made.dxf.length.toLocaleString("en-GB")} characters)`);
 
 /** Imports a DXF through the dialog. route: "walls" or "trace"; level: a level id or "new". */
-async function importDxf(name, text, { route = "walls", level = "new", units = null } = {}) {
+async function importDxf(name, text, { route = "walls", level = "new", units = null, roles = null } = {}) {
   const pics = await page.evaluate(() => (window.__sketch.doc.refImages || []).length);
   await page.setInputFiles("#planInput", { name, mimeType: "application/dxf", buffer: Buffer.from(text) });
   await page.waitForSelector("#ipWalls", { timeout: 120000 });
   const seen = await page.evaluate(() => ({ units: document.querySelector("#ipUnits").value, size: document.querySelector("#ipSize").textContent, layers: document.querySelectorAll("[data-layer]").length, dialog: document.querySelector("#dialogWrap").innerText }));
   if (units) await page.selectOption("#ipUnits", units);
+  for (const [layer, role] of Object.entries(roles || {})) await page.selectOption(`[data-layer="${layer}"]`, role);
   await page.selectOption("#ipLevel", level);
   await page.click(route === "walls" ? "#ipWalls" : "#ipTrace");
   if (route === "walls") await page.waitForSelector("#ipDone", { timeout: 120000 });
@@ -69,7 +70,7 @@ async function importDxf(name, text, { route = "walls", level = "new", units = n
 }
 
 const before = await page.evaluate(() => ({ undo: window.__sketch.history?.undoStack?.length ?? null, walls: window.__sketch.doc.walls.length }));
-const imp = await importDxf("Round trip.dxf", made.dxf);
+const imp = await importDxf("Round trip.dxf", made.dxf, { roles: { PLAN: "walls" } });
 check(imp.seen.units === "mm", `the units are read from the file: ${imp.seen.units}`);
 const [sw, sh] = (imp.seen.size.match(/([\d.]+) m by ([\d.]+) m/) || []).slice(1).map(Number);
 check(sw >= 14 && sw < 16 && sh >= 9 && sh < 12, `the size is shown, with the dimensions round it: "${imp.seen.size}"`);
@@ -112,6 +113,8 @@ check(cmp.ops[0] === cmp.ops[1], `as many doors and windows come back: ${cmp.ops
 for (const o of cmp.opErr) check(o.e <= 1 && Math.abs(o.width) <= 1 && o.kind && o.style === true && o.sameOpen, `${o.id} within 1 mm, same width, kind and style, same hinge and swing (${JSON.stringify(o)})`);
 check(cmp.pic?.locked && cmp.pic.kind === "dxf" && cmp.pic.scaled, `the drawing is under the plan, locked, at its true scale (${JSON.stringify(cmp.pic)})`);
 
+const src = await page.evaluate(() => { const a = window.__sketch, lv = a.levelId; return a.doc.walls.filter(w => w.baseLevelId === lv).map(w => w.source?.file); });
+check(src.length && src.every(f => f === "Round trip"), `each imported wall notes the file it came from, and nothing else marks it (${src[0]})`);
 // one undo step takes it all away; redo brings it back
 const und = await page.evaluate(() => {
   const a = window.__sketch, n = a.doc.walls.length, levels = a.doc.levels.length;
@@ -145,6 +148,8 @@ await page.waitForSelector("#ipWalls", { timeout: 120000 });
 const bb = await page.locator("#ipPrev").boundingBox();
 await page.mouse.move(bb.x + 4, bb.y + 4); await page.mouse.down();
 await page.mouse.move(bb.x + bb.width * 0.3, bb.y + bb.height * 0.5, { steps: 6 }); await page.mouse.move(bb.x + bb.width * 0.45, bb.y + bb.height - 4, { steps: 6 }); await page.mouse.up();
+const remembered = await page.evaluate(() => document.querySelector('[data-layer="PLAN"]').value);
+check(remembered === "walls", `the layer roles chosen last time are remembered (PLAN: ${remembered})`);
 const part = await page.evaluate(() => ({ note: document.querySelector("#ipRegionNote").textContent, whole: !document.querySelector("#ipWhole").hidden, size: document.querySelector("#ipSize").textContent }));
 await page.selectOption("#ipLevel", "new");
 await page.click("#ipWalls");
@@ -154,6 +159,12 @@ const pw = await page.evaluate(() => { const a = window.__sketch; return a.doc.w
 const xs = pw.flatMap(([a, b]) => [a.x, b.x]);
 check(part.whole && /part/i.test(part.note) && pw.length >= 2 && pw.length < 6 && Math.max(...xs) <= 7100,
   `a box dragged on the picture imports only that part (${pw.length} walls, up to x = ${Math.round(Math.max(...xs))}; "${part.size}")`);
+
+// ------------------------------------------------------------------ a broken file says so plainly
+await page.setInputFiles("#planInput", { name: "Broken.dxf", mimeType: "application/dxf", buffer: Buffer.from("0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\nabc\n0\nENDSEC\n0\nEOF\n") });
+await page.waitForFunction(() => /nothing drawn|could not be read/i.test(document.querySelector(".toast, #toast")?.textContent || document.body.innerText), null, { timeout: 30000 }).catch(() => {});
+const brokenMsg = await page.evaluate(() => document.body.innerText.match(/[^\n]*(nothing drawn|could not be read)[^\n]*/i)?.[0] || "");
+check(/nothing drawn in this DXF file's model space|could not be read/i.test(brokenMsg), `a broken DXF says so plainly ("${brokenMsg}")`);
 
 // ------------------------------------------------------------------ trace over it instead
 const t = await importDxf("Trace.dxf", made.dxf, { route: "trace", level: "new" });

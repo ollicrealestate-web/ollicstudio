@@ -177,7 +177,10 @@ function chooseLevel(app, ui, name, kind, pic) {
       <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button><button class="btn" type="button" id="ipTrace">Trace over it myself</button><button class="btn primary" type="button" id="ipAuto">Auto-convert with Ollic AI</button></div>`, d => {
       const thumb = d.querySelector("#ipThumb"), k = 120 / Math.max(pic.w, pic.h);
       thumb.width = Math.max(1, Math.round(pic.w * k)); thumb.height = Math.max(1, Math.round(pic.h * k));
-      thumb.getContext("2d").drawImage(pic.bmp, 0, 0, thumb.width, thumb.height);
+      // drawn down in halves, so thin lines survive the shrinking
+      let src = pic.bmp, sw = pic.w, sh = pic.h;
+      while (sw / 2 > thumb.width * 1.5) { const c = document.createElement("canvas"); c.width = Math.round(sw / 2); c.height = Math.round(sh / 2); const g2 = c.getContext("2d"); g2.imageSmoothingQuality = "high"; g2.drawImage(src, 0, 0, c.width, c.height); src = c; sw = c.width; sh = c.height; }
+      const tg = thumb.getContext("2d"); tg.imageSmoothingQuality = "high"; tg.drawImage(src, 0, 0, thumb.width, thumb.height);
       d.querySelector("#ipLevel").onchange = e => { d.querySelector("#ipNewRow").hidden = e.target.value !== "new"; };
       d.querySelector("#ipCancel").onclick = () => { ui.closeDialog(); resolve(null); };
       const go = route => {

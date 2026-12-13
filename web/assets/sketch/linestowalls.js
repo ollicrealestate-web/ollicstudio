@@ -360,22 +360,31 @@ export function linesToWalls(drawing, opts = {}) {
     const w = out[o.wall], wl = walls[o.wall], dir = w.reversed ? -1 : 1, tA = tOf(wl.th, w.a);
     let flipFacing = false, flipHand = false;
     if (o.kind === "door" && o.side) { flipFacing = o.side * dir < 0; flipHand = dir > 0 ? !o.hingeAtLow : o.hingeAtLow; }
-    return { wall: o.wall, kind: o.kind, at: R3(dir * ((o.t0 + o.t1) / 2 - tA)), width: Math.round(o.width), style: o.style, flipFacing, flipHand };
+    const out1 = { wall: o.wall, kind: o.kind, at: R3(dir * ((o.t0 + o.t1) / 2 - tA)), width: Math.round(o.width), style: o.style, flipFacing, flipHand };
+    // a window's size written beside it ("1200x1200", "W1 1500x1200"): its height
+    if (o.kind === "window") {
+      const c = at(wl.th, wl.rho, (o.t0 + o.t1) / 2);
+      const near = (drawing.texts || []).map(t => ({ t, m: /(\d{3,4})\s*[xX×*]\s*(\d{3,4})/.exec(t.text), d: Math.hypot(t.p.x - c.x, t.p.y - c.y) }))
+        .filter(x => x.m && x.d <= 1500 && Math.abs(+x.m[1] - o.width) <= 50).sort((p, q) => p.d - q.d)[0];
+      if (near && +near.m[2] >= 300 && +near.m[2] <= 3000) out1.height = +near.m[2];
+    }
+    return out1;
   });
 
   // types: the nearest within the tolerance, or a new one
   const newTypes = { walls: [], doors: [], windows: [] };
-  const pick = (list, value, tol, style, kind) => {
-    const fit = list.filter(t => !style || (t.style || (kind === "window" ? "casement" : "single")) === style).map(t => ({ t, d: Math.abs((kind === "wall" ? t.thickness : t.width) - value) })).sort((p, q) => p.d - q.d)[0];
+  const pick = (list, value, tol, style, kind, height = null) => {
+    const fit = list.filter(t => (!style || (t.style || (kind === "window" ? "casement" : "single")) === style) && (height == null || Math.abs((t.height || 0) - height) <= 25))
+      .map(t => ({ t, d: Math.abs((kind === "wall" ? t.thickness : t.width) - value) })).sort((p, q) => p.d - q.d)[0];
     if (fit && fit.d <= tol) return { typeId: fit.t.id };
     const v = Math.round(value), bag = kind === "wall" ? newTypes.walls : kind === "door" ? newTypes.doors : newTypes.windows;
-    let nt = bag.find(x => Math.abs(x.value - v) <= 2 && x.style === style);
-    if (!nt) { nt = { value: v, style, name: kind === "wall" ? `Wall ${v} mm (imported)` : kind === "door" ? `D ${v} ${style} (imported)` : `W ${v} ${style} (imported)` }; bag.push(nt); }
+    let nt = bag.find(x => Math.abs(x.value - v) <= 2 && x.style === style && x.height == height);
+    if (!nt) { nt = { value: v, style, ...(height != null ? { height } : {}), name: kind === "wall" ? `Wall ${v} mm (imported)` : kind === "door" ? `D ${v} ${style} (imported)` : `W ${v}${height != null ? `x${height}` : ""} ${style} (imported)` }; bag.push(nt); }
     return { newType: nt };
   };
   for (const w of out) Object.assign(w, pick(wallTypes, w.thickness, TYPE_TOL.wall, null, "wall"));
   for (const w of curved) Object.assign(w, pick(wallTypes, w.thickness, TYPE_TOL.wall, null, "wall"));
-  for (const o of ops) Object.assign(o, pick(o.kind === "door" ? doorTypes : windowTypes, o.width, TYPE_TOL[o.kind], o.style, o.kind));
+  for (const o of ops) Object.assign(o, pick(o.kind === "door" ? doorTypes : windowTypes, o.width, TYPE_TOL[o.kind], o.style, o.kind, o.height ?? null));
 
   // columns: small circles on wall or column lines that are not part of a wall
   const columns = arcs.filter(a => Math.abs(Math.abs(a.sweep) - 2 * Math.PI) < 1e-3 && a.r * 2 >= 150 && a.r * 2 <= 900 && (anyWallLayer ? ["walls", "columns"].includes(role(a.layer)) : wallish(a)) && !isOpeningBlock(a.block))
@@ -416,7 +425,16 @@ export function linesToWalls(drawing, opts = {}) {
   const stats = { walls: out.length + curved.length, curved: curved.length, doors: ops.filter(o => o.kind === "door").length, windows: ops.filter(o => o.kind === "window").length, columns: columns.length,
     byThickness: Object.entries([...out.map(w => [Math.round(w.thickness), lengthOf(w)]), ...curved.map(w => [Math.round(w.thickness), w.r * w.sweep])].reduce((m, [k, L]) => { m[k] = (m[k] || 0) + L; return m; }, {}))
       .map(([t, L]) => ({ thickness: +t, length: L })).sort((p, q) => q.length - p.length) };
+  // the drawing's dimensions, as Sketch dimensions (brought only when asked): along x, y or aligned, whichever matches
+  // the measured value written in the drawing
+  const dims = (drawing.dims || []).filter(d => d.a && d.b && d.p && inRegion(d.a) && inRegion(d.b)).map(d => {
+    const opts2 = [d.b, { x: d.b.x, y: d.a.y }, { x: d.a.x, y: d.b.y }].map(b => ({ b, L: Math.hypot(b.x - d.a.x, b.y - d.a.y) })).filter(o => o.L > 1);
+    const best = d.value ? opts2.sort((p, q) => Math.abs(p.L - d.value) - Math.abs(q.L - d.value))[0] : opts2[0];
+    if (!best) return null;
+    const u = { x: (best.b.x - d.a.x) / best.L, y: (best.b.y - d.a.y) / best.L };
+    return { a: { x: R3(d.a.x), y: R3(d.a.y) }, b: { x: R3(best.b.x), y: R3(best.b.y) }, offset: R3((d.p.x - d.a.x) * -u.y + (d.p.y - d.a.y) * u.x) };
+  }).filter(Boolean);
   if (issues.length > 300) { const more = issues.length - 300; issues.length = 300; issues.push({ kind: "more", text: `And ${more.toLocaleString("en-GB")} more like these.`, at: issues[299].at }); }
   progress(1);
-  return { walls: out.map(({ reversed, ...w }) => w), curved, openings: ops, columns, rooms, issues, newTypes, stats };
+  return { walls: out.map(({ reversed, ...w }) => w), curved, openings: ops, columns, rooms, issues, newTypes, stats, dims };
 }
