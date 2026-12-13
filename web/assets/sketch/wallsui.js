@@ -178,7 +178,8 @@ export function drawWalls(view, app) {
   // walls below the cut plane (e.g. low walls): thin lines, no fill
   for (const { w, f } of below) for (const p of f.pieces) view.polygon(p, null, view.colorFor(w.id, "#9a9aa6"), 1);
   // cut walls: poche fill, heavy outline round the joined mass only
-  for (const { w, f } of cut) for (const p of f.pieces) view.polygon(p, app.selection.has(w.id) ? "rgba(59,130,246,.35)" : app.hoverId === w.id ? "rgba(127,176,255,.2)" : "#34343c", null);
+  // walls in the AI proposal (from Auto-convert) are tinted until accepted
+  for (const { w, f } of cut) for (const p of f.pieces) view.polygon(p, app.selection.has(w.id) ? "rgba(59,130,246,.35)" : app.hoverId === w.id ? "rgba(127,176,255,.2)" : w.option === "ai-proposal" ? "rgba(240,166,74,.42)" : "#34343c", null);
   const edges = outlineEdges(cut.flatMap(x => x.f.pieces));
   view.stroke(COLORS.line, 2);
   const ctx = view.ctx;

@@ -3,7 +3,8 @@
 // exactly and turned into walls, doors and windows (importdxf.js); DWG gets a plain "save as DXF" message.
 import * as LV from "./levels.js";
 import { newId } from "./model.js";
-import { cachePut } from "./refimage.js";
+import { cachePut, boxOf } from "./refimage.js";
+import { startAutoConvert } from "./autoconvertui.js";
 import { api } from "../api.js";
 import { importDxf, importPdfDrawing } from "./importdxf.js";
 import { readPdfVectors, checkDimensions } from "./pdfvector.js";
@@ -121,7 +122,7 @@ export async function importPlan(app, ui, file) {
 
   const where = await chooseLevel(app, ui, name, kind, pic);
   if (!where) { pic.bmp.close?.(); return null; }
-  return place(app, { pic, name, where, kind, paperMm, fileName: `${name}.${pic.blob.type === "image/png" ? "png" : "jpg"}` });
+  return place(app, ui, { pic, name, where, kind, paperMm, fileName: `${name}.${pic.blob.type === "image/png" ? "png" : "jpg"}` });
 }
 
 const VECTOR_MIN = 60;   // straight lines on a page before it is a CAD drawing rather than a picture (a small, cleanly drawn house has about 100)
@@ -171,18 +172,21 @@ function chooseLevel(app, ui, name, kind, pic) {
       <div class="ip-thumb"><canvas id="ipThumb"></canvas><div><b>${esc(name)}</b><small>${pic.w.toLocaleString("en-GB")} x ${pic.h.toLocaleString("en-GB")} pixels${pic.reduced ? " (reduced to 6,000 on the long side)" : ""}</small></div></div>
       <label>Put it on <select id="ipLevel">${lvs.map(l => `<option value="${esc(l.id)}"${l.id === app.levelId ? " selected" : ""}>${esc(l.name)}</option>`).join("")}${full ? "" : `<option value="new">A new level above the top one</option>`}</select></label>
       <label id="ipNewRow" hidden>Height of the new level above the top one <input type="number" id="ipHeight" min="2000" max="10000" step="50" value="3000"> mm</label>
-      <div class="ip-route"><b>Trace over it</b><small>The plan is placed under your drawing, faded. Set its scale from one length you know, then draw the walls on top with the normal tools; clicks snap to the plan's lines. As exact as your clicks.</small></div>
-      <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button><button class="btn primary" type="button" id="ipTrace">Trace over it</button></div>`, d => {
+      <div class="ip-route"><b>Auto-convert with Ollic AI</b><small>Ollic AI reads the walls, doors and windows; they come in as a proposal on top of the plan, to check, accept or discard. A quick start you check.</small></div>
+      <div class="ip-route"><b>Trace over it myself</b><small>The plan is placed under your drawing, faded. Set its scale from one length you know, then draw the walls on top with the normal tools; clicks snap to the plan's lines. As exact as your clicks.</small></div>
+      <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button><button class="btn" type="button" id="ipTrace">Trace over it myself</button><button class="btn primary" type="button" id="ipAuto">Auto-convert with Ollic AI</button></div>`, d => {
       const thumb = d.querySelector("#ipThumb"), k = 120 / Math.max(pic.w, pic.h);
       thumb.width = Math.max(1, Math.round(pic.w * k)); thumb.height = Math.max(1, Math.round(pic.h * k));
       thumb.getContext("2d").drawImage(pic.bmp, 0, 0, thumb.width, thumb.height);
       d.querySelector("#ipLevel").onchange = e => { d.querySelector("#ipNewRow").hidden = e.target.value !== "new"; };
       d.querySelector("#ipCancel").onclick = () => { ui.closeDialog(); resolve(null); };
-      d.querySelector("#ipTrace").onclick = () => {
+      const go = route => {
         const lv = d.querySelector("#ipLevel").value, h = +d.querySelector("#ipHeight").value;
         if (lv === "new" && !(h >= 2000 && h <= 10000)) { app.toast("Give the new level a height between 2,000 and 10,000 mm.", true); return; }
-        ui.closeDialog(); resolve({ levelId: lv, height: h, route: "trace" });
+        ui.closeDialog(); resolve({ levelId: lv, height: h, route });
       };
+      d.querySelector("#ipTrace").onclick = () => go("trace");
+      d.querySelector("#ipAuto").onclick = () => go("auto");
     });
   });
 }
@@ -202,7 +206,7 @@ export async function keepPicture(app, pic, fileName) {
 }
 
 /** Places the picture: kept in this browser at once, in the account too when the sketch is saved there. One undo step. */
-async function place(app, { pic, name, where, kind, paperMm, fileName }) {
+async function place(app, ui, { pic, name, where, kind, paperMm, fileName }) {
   const { id, key, file } = await keepPicture(app, pic, fileName);
   // fitted to the screen at first, its centre in the middle of the view; the scale is set next
   const v = app.plan, mmPerPx = Math.min((v.w * 0.8) / (v.s * pic.w), (v.h * 0.8) / (v.s * pic.h));
@@ -216,6 +220,7 @@ async function place(app, { pic, name, where, kind, paperMm, fileName }) {
   });
   if (!ok) return null;
   if (app.levelId !== levelId) app.setLevel?.(levelId);
+  if (where.route === "auto") { app.plan.fit(boxOf(app.doc.refImages.find(x => x.id === id))); app.redraw(); await startAutoConvert(app, ui, id); return id; }
   app.setTool("pictureScale");
   app.toast("Plan placed. Now set its scale: click the two ends of a length you know.");
   return id;

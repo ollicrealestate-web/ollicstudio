@@ -83,6 +83,47 @@ async function importDrawing(app, ui, { name, message, pdf = null }) {
   return apply(app, ui, { name, info, choice, result: out.result, lines: out.lines });
 }
 
+/**
+ * Puts a conversion's result into the document (inside a commit): new types, walls, curved walls, doors and windows,
+ * round columns, room names. With `proposal`, every new element goes into the AI proposal, in groups for its list.
+ */
+export function putResult(doc, result, { levelId, M, report, height, proposal = false }) {
+  const tag = group => (proposal ? { option: "ai-proposal", source: "ai", group } : {});
+  const G = { walls: "Walls read from the plan", doors: "Doors read from the plan", windows: "Windows read from the plan", columns: "Columns read from the plan", rooms: "Room names read from the plan" };
+  // new types first
+  const typeFor = new Map();
+  for (const t of result.newTypes.walls) { const x = { id: newId("wt"), name: t.name, thickness: t.value, core: t.value, function: t.value >= 200 ? "exterior" : "interior", color: "#e8e4dc" }; doc.wallTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
+  for (const t of result.newTypes.doors) { const x = { id: newId("dt"), name: t.name, width: t.value, height: 2100, frame: 50, style: t.style || "single" }; doc.doorTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
+  for (const t of result.newTypes.windows) { const x = { id: newId("wn"), name: t.name, width: t.value, height: 1200, frame: 50, style: t.style || "casement", sill: 900 }; doc.windowTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
+  const tid = o => o.typeId || typeFor.get(o.newType);
+  const wallIds = [];
+  for (const w of result.walls) {
+    const wall = Object.assign(makeWall(doc, { a: M(w.a), b: M(w.b), typeId: tid(w), baseLevelId: levelId, ...height, ...(w.column ? { structural: true, roomBounding: false } : {}) }), tag(w.column ? G.columns : G.walls));
+    try { checkWall(doc, wall); doc.walls.push(wall); wallIds.push(wall.id); report.made.walls++; } catch { wallIds.push(null); report.skipped++; }
+  }
+  for (const c of result.curved) {
+    const wall = Object.assign(makeWall(doc, { shape: "arc", c: M(c.c), r: c.r, start: c.start, sweep: c.sweep, typeId: tid(c), baseLevelId: levelId, ...height }), tag(G.walls));
+    try { checkWall(doc, wall); doc.walls.push(wall); report.made.walls++; } catch { report.skipped++; }
+  }
+  for (const o of result.openings) {
+    const host = wallIds[o.wall];
+    if (!host) { report.skipped++; continue; }
+    const op = makeOpening(doc, o.kind, tid(o), host, o.at, { flipFacing: o.flipFacing, flipHand: o.flipHand, ...tag(o.kind === "door" ? G.doors : G.windows) });
+    try { checkOpening(doc, op); doc.openings.push(op); report.made[o.kind === "door" ? "doors" : "windows"]++; }
+    catch (e) { report.skipped++; const w = doc.walls.find(x => x.id === host); report.issues.push({ kind: "opening", text: `A ${o.kind} could not be placed: ${e.message}`, at: { x: w.a.x + ((w.b.x - w.a.x) * o.at) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), y: w.a.y + ((w.b.y - w.a.y) * o.at) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) } }); }
+  }
+  // round columns: a full circle of wall, as thick as its radius, so it is solid
+  const colType = new Map();
+  for (const c of result.columns) {
+    let id = colType.get(c.d) || doc.wallTypes.find(t => t.column && t.thickness * 2 === c.d)?.id;
+    if (!id) { const x = { id: newId("wt"), name: `Column ${c.d} mm round (imported)`, thickness: c.d / 2, core: c.d / 2, function: "interior", color: "#cfcac0", column: true }; doc.wallTypes.push(x); id = x.id; report.made.types++; }
+    colType.set(c.d, id);
+    const wall = Object.assign(makeWall(doc, { shape: "arc", c: M(c.c), r: c.d / 4, start: 0, sweep: 2 * Math.PI, typeId: id, baseLevelId: levelId, structural: true, roomBounding: false, ...height }), tag(G.columns));
+    try { checkWall(doc, wall); doc.walls.push(wall); report.made.columns++; } catch { report.skipped++; }
+  }
+  for (const r of result.rooms.slice(0, 400)) { doc.texts.push(Object.assign(makeText(levelId, M(r.p), r.text), tag(G.rooms))); report.made.rooms++; }
+}
+
 /** A small "working" dialog with a bar. */
 function progressDialog(app, ui, text) {
   let bar = null;
@@ -216,38 +257,7 @@ async function apply(app, ui, { name, info, choice, result, lines }) {
         x: (pic.box.x0 + pic.box.x1) / 2 + dx, y: (pic.box.y0 + pic.box.y1) / 2 + dy, rotationDeg: 0, opacity: choice.trace ? 0.55 : 0.35, visible: true, locked: true, paper: false, scaled: true });
     }
     if (choice.trace || !result) return true;
-    // new types first
-    const typeFor = new Map();
-    for (const t of result.newTypes.walls) { const x = { id: newId("wt"), name: t.name, thickness: t.value, core: t.value, function: t.value >= 200 ? "exterior" : "interior", color: "#e8e4dc" }; doc.wallTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
-    for (const t of result.newTypes.doors) { const x = { id: newId("dt"), name: t.name, width: t.value, height: 2100, frame: 50, style: t.style || "single" }; doc.doorTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
-    for (const t of result.newTypes.windows) { const x = { id: newId("wn"), name: t.name, width: t.value, height: 1200, frame: 50, style: t.style || "casement", sill: 900 }; doc.windowTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
-    const tid = o => o.typeId || typeFor.get(o.newType);
-    const wallIds = [];
-    for (const w of result.walls) {
-      const wall = makeWall(doc, { a: M(w.a), b: M(w.b), typeId: tid(w), baseLevelId: levelId, ...height });
-      try { checkWall(doc, wall); doc.walls.push(wall); wallIds.push(wall.id); report.made.walls++; } catch { wallIds.push(null); report.skipped++; }
-    }
-    for (const c of result.curved) {
-      const wall = makeWall(doc, { shape: "arc", c: M(c.c), r: c.r, start: c.start, sweep: c.sweep, typeId: tid(c), baseLevelId: levelId, ...height });
-      try { checkWall(doc, wall); doc.walls.push(wall); report.made.walls++; } catch { report.skipped++; }
-    }
-    for (const o of result.openings) {
-      const host = wallIds[o.wall];
-      if (!host) { report.skipped++; continue; }
-      const op = makeOpening(doc, o.kind, tid(o), host, o.at, { flipFacing: o.flipFacing, flipHand: o.flipHand });
-      try { checkOpening(doc, op); doc.openings.push(op); report.made[o.kind === "door" ? "doors" : "windows"]++; }
-      catch (e) { report.skipped++; const w = doc.walls.find(x => x.id === host); report.issues.push({ kind: "opening", text: `A ${o.kind} could not be placed: ${e.message}`, at: { x: w.a.x + ((w.b.x - w.a.x) * o.at) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), y: w.a.y + ((w.b.y - w.a.y) * o.at) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) } }); }
-    }
-    // round columns: a full circle of wall, as thick as its radius, so it is solid
-    const colType = new Map();
-    for (const c of result.columns) {
-      let id = colType.get(c.d) || doc.wallTypes.find(t => t.column && t.thickness * 2 === c.d)?.id;
-      if (!id) { const x = { id: newId("wt"), name: `Column ${c.d} mm round (imported)`, thickness: c.d / 2, core: c.d / 2, function: "interior", color: "#cfcac0", column: true }; doc.wallTypes.push(x); id = x.id; report.made.types++; }
-      colType.set(c.d, id);
-      const wall = makeWall(doc, { shape: "arc", c: M(c.c), r: c.d / 4, start: 0, sweep: 2 * Math.PI, typeId: id, baseLevelId: levelId, structural: true, roomBounding: false, ...height });
-      try { checkWall(doc, wall); doc.walls.push(wall); report.made.columns++; } catch { report.skipped++; }
-    }
-    for (const r of result.rooms.slice(0, 400)) { doc.texts.push(makeText(levelId, M(r.p), r.text)); report.made.rooms++; }
+    putResult(doc, result, { levelId, M, report, height });
     report.issues.push(...result.issues.map(i => ({ ...i, at: M(i.at) })));
     if (info.pdf) for (const o of checkDimensions(info.pdf.drawing, choice.toMm).off.slice(0, 50))
       report.issues.push({ kind: "dim", text: `The dimension "${o.text}" measures ${fmt(o.reads)} mm at 1:${choice.toMm}: more than 1% off. Check the scale.`, at: M({ x: o.at.x * choice.toMm, y: o.at.y * choice.toMm }) });

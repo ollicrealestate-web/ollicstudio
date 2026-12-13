@@ -84,6 +84,8 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({}))).detail || "The plan could not be fetched.");
     return res.blob();
   },
+  convertEstimate: (sketchId, tiles = 1) => request("GET", `/sketches/${sketchId}/imports/convert/estimate?tiles=${tiles}`),
+  convertPlan: (sketchId, body) => request("POST", `/sketches/${sketchId}/imports/convert`, body),
   deleteSketchImport: (sketchId, path) => request("DELETE", `/sketches/${sketchId}/imports?path=${encodeURIComponent(path)}`),
   updateSketch: (id, body) => request("PUT", `/sketches/${id}`, body),
   deleteSketch: id => request("DELETE", `/sketches/${id}`),
