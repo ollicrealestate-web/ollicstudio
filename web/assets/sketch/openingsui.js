@@ -217,7 +217,7 @@ export function openingsAt(app, p) {
 export function buildOpenings3D(group, THREE, app, visible) {
   const doc = app.doc, style = app.prefs.visual || "shaded";
   for (const o of doc.openings) {
-    const w = O.hostOf(doc, o); if (!w || (visible && !visible.has(w.baseLevelId))) continue;
+    const w = O.hostOf(doc, o); if (!w || (visible && !visible.has(w.baseLevelId)) || app.hiddenOption?.(w)) continue;
     const f = O.openingFrame(doc, o); if (!f) continue;
     const sel = app.selection.has(o.id);
     const ang = Math.atan2(f.ax.u.y, f.ax.u.x), width = (f.s1 - f.s0) / 1000, hgt = (f.zHead - f.zSill) / 1000, thick = (f.ax.h * 2) / 1000;

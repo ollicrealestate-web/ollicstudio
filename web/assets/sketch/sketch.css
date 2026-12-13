@@ -310,3 +310,10 @@ button { cursor: pointer; }
 .ip-issue:hover, .ip-issue:focus-visible { border-color: #f08c28; }
 @media (max-width: 640px) { .ip-dxf { grid-template-columns: 1fr; } }
 .ip-laylist select { flex: 0 1 55%; min-width: 0; }
+.ip-check, .ip-scale label { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.ip-check input, .ip-scale input { margin-top: 3px; flex: none; }
+.ip-scale { border: 1px solid var(--line, #2a2a30); border-radius: 8px; padding: 6px 12px 8px; margin: 10px 0; }
+.ip-scale legend { padding: 0 4px; font-weight: 600; }
+.ai-conv { border-bottom: 1px solid var(--line, #2a2a30); padding-bottom: 10px; margin-bottom: 10px; }
+.ai-check { display: grid; gap: 6px; padding-left: 18px; margin: 6px 0; }
+.ai-check li { display: grid; gap: 4px; }

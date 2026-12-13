@@ -36,6 +36,7 @@ import { modelIfc } from "./ifc.js";
 import { Pictures, PictureScaleTool, PictureStraightenTool, PictureMoveTool, PictureThicknessTool, boxOf as pictureBox } from "./refimage.js";
 import { importPlan, ACCEPT as PLAN_ACCEPT } from "./importplan.js";
 import { reportDialog as importReportDialog, drawImportIssues } from "./importdxf.js";
+import { initAutoConvert, startAutoConvert } from "./autoconvertui.js";
 import { icon } from "./icons.js";
 
 const $ = s => document.querySelector(s);
@@ -65,12 +66,13 @@ app.drawElevSketch = (ctx, ev) => drawElevSketch(ctx, ev, app);
 const fpCache = new Map();
 /** Wall footprints of a level, recomputed only when the model changed. */
 app.footprints = levelId => {
-  const key = `${app.geomVer}|${levelId}`;
-  if (!fpCache.has(key)) { if (fpCache.size > 40) fpCache.clear(); fpCache.set(key, wallFootprints(app.doc, levelId)); }
+  const hide = app.showProposal === false, key = `${app.geomVer}|${levelId}|${hide}`;
+  // "Before": the AI proposal's walls are left out
+  if (!fpCache.has(key)) { if (fpCache.size > 40) fpCache.clear(); fpCache.set(key, wallFootprints(hide ? { ...app.doc, walls: app.doc.walls.filter(w => !app.hiddenOption?.(w)) } : app.doc, levelId)); }
   return fpCache.get(key);
 };
 app.isWall = id => app.doc.walls.some(w => w.id === id);
-app.wallsOnLevel = () => app.doc.walls.filter(w => w.baseLevelId === app.levelId);
+app.wallsOnLevel = () => app.doc.walls.filter(w => w.baseLevelId === app.levelId && !app.hiddenOption?.(w));
 /** Curves the snaps can use on this plan: lines, wall location lines and the visible wall faces. */
 app.snapCurves = () => {
   const fp = app.footprints(app.levelId);
@@ -470,6 +472,7 @@ const RIBBON = [
       { id: "pictureMove", label: "Move Picture", icon: "move", key: "PM", tool: "pictureMove" },
       { id: "pictureThickness", label: "Wall Thickness", icon: "wall", key: "PW", tool: "pictureThickness" },
       { id: "pictures", label: "Pictures", icon: "types", key: "PV", run: () => picturesDialog() },
+      { id: "autoConvert", label: "Auto-convert", icon: "threed", key: "AC", run: () => { const r = app.pictures.onLevel().filter(x => x.visible !== false).at(-1); if (!r) { app.toast("Import a plan picture first (Insert > Import Plan)."); return; } startAutoConvert(app, ui, r.id); } },
     ] },
   ] },
   { tab: "Finishing", groups: [
@@ -1314,6 +1317,7 @@ app.setTool("select");
 setLayout(app.prefs.layout || "tile");
 initAiPanel(app);
 initAiFlow(app);
+initAutoConvert(app, ui);
 renderAll();
 window.__sketch = app; // test hook: lets the browser tests read the model
 

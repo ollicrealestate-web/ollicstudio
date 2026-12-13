@@ -37,6 +37,7 @@ STAGE_META: dict[str, list[str]] = _P["stage_meta"]
 MODEL_TOOLS = set(_P["model_tools"])  # model commands the browser may offer; anything else it sends is dropped
 READ_TOOLS = set(_P["read_tools"])
 STAGE_MODEL_TOOLS = {k: {"all": MODEL_TOOLS, "read": READ_TOOLS, "none": set()}[v] for k, v in _P["stage_model_tools"].items()}
+STANDALONE = set(_P.get("standalone_stages", []))  # stages with their own instructions only (reading a plan picture)
 
 
 def tools_for(stage: str, offered: list[dict]) -> list[dict]:
@@ -51,6 +52,8 @@ def tools_for(stage: str, offered: list[dict]) -> list[dict]:
 
 
 def system_for(stage: str) -> list[dict]:
+    if stage in STANDALONE:
+        return [{"type": "text", "text": STAGES[stage]}]
     # the rules are the same in every call, so they are cached; the stage note follows
     return [{"type": "text", "text": RULES, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": STAGES[stage]}]
 

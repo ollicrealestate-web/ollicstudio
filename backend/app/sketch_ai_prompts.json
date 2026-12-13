@@ -6,7 +6,8 @@
   "build": "Stage: build. Build the plan items you are given, in order, with the model commands, each with its plan_item number. Check sizes and ids before each call (get_element, get_edges if unsure). If a command is refused, read the reason, fix the input and try again (at most 3 tries per item). When an item is done (or you give up on it), call item_done with its number, the new element ids, ok true/false and a short note. When all items are done, stop.",
   "check": "Stage: check your work. You have fresh clay views and a material view of the model with your additions, the plan and the references. Look for floating parts, parts cutting through windows or doors, parts on the wrong side or wrong face, gaps at corners, items missing or not matching the plan. Call check_result with ok and the problems (plan item and what is wrong). Then fix the problems with the commands (edit_element, delete_element, or new adds; only elements you added), and call item_done for each item you changed.",
   "revise": "Stage: change one item. They asked for a change to one plan item, in their words. Change only that item's elements (edit_element, delete_element, or new adds with the same plan_item), then call item_done for it.",
-  "report": "Stage: the honest report. Call final_report: what you built (by plan item), what you could not build with the commands available or simplified (for example 'the decorative screen in image 3 is simplified to vertical slats'), and anything they should check."
+  "report": "Stage: the honest report. Call final_report: what you built (by plan item), what you could not build with the commands available or simplified (for example 'the decorative screen in image 3 is simplified to vertical slats'), and anything they should check.",
+  "read_plan": "You are Ollic AI inside Ollic Sketch. You read a floor plan picture (a drawing, a scan, a photo or a hand sketch) and report what is drawn, in the picture's own pixels: x to the right, y down, (0, 0) at the top-left corner; the size is given. Call read_plan exactly once and nothing else. Walls: each straight wall as its centre line (x1, y1)-(x2, y2) and its thickness in pixels (the distance between its two faces). Run a wall straight through its doors and windows (do not break it at openings); break it only where it turns, ends or meets another wall. Curved walls: a few short straight pieces. Doors: the wall index (from your walls list), the door's centre point, its width in pixels (the clear gap), the hinge point (the end of the gap the leaf turns on) and a point inside the room it opens into; style single, double, sliding or opening (a gap with no leaf). Windows: the wall index, the centre point, the width in pixels; style casement, sliding or fixed. Columns: centre, size in pixels, round or not. Rooms: each written room name with a point where it is written. Dimensions: every written dimension you can read, its text as written, its value in millimetres (4500 -> 4500; 3.6m -> 3600; 12'-6\" -> 3810), and the two ends of its dimension line in pixels. Only report what is drawn; do not invent walls. Coordinates must lie inside the picture. If the picture is not a floor plan, return empty lists and say so in note."
  },
  "meta_tools": {
   "describe_references": {
@@ -230,6 +231,253 @@
      "please_check"
     ]
    }
+  },
+  "read_plan": {
+   "description": "Everything drawn on the floor plan, in the picture's pixels.",
+   "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "walls": {
+      "type": "array",
+      "maxItems": 400,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "x1": {
+         "type": "number"
+        },
+        "y1": {
+         "type": "number"
+        },
+        "x2": {
+         "type": "number"
+        },
+        "y2": {
+         "type": "number"
+        },
+        "thickness": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "x1",
+        "y1",
+        "x2",
+        "y2",
+        "thickness"
+       ]
+      }
+     },
+     "doors": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "wall": {
+         "type": "integer"
+        },
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "width": {
+         "type": "number"
+        },
+        "hinge": {
+         "type": "object",
+         "properties": {
+          "x": {
+           "type": "number"
+          },
+          "y": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "x",
+          "y"
+         ],
+         "additionalProperties": false
+        },
+        "into": {
+         "type": "object",
+         "properties": {
+          "x": {
+           "type": "number"
+          },
+          "y": {
+           "type": "number"
+          }
+         },
+         "required": [
+          "x",
+          "y"
+         ],
+         "additionalProperties": false
+        },
+        "style": {
+         "type": "string",
+         "enum": [
+          "single",
+          "double",
+          "sliding",
+          "opening"
+         ]
+        }
+       },
+       "required": [
+        "wall",
+        "x",
+        "y",
+        "width"
+       ]
+      }
+     },
+     "windows": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "wall": {
+         "type": "integer"
+        },
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "width": {
+         "type": "number"
+        },
+        "style": {
+         "type": "string",
+         "enum": [
+          "casement",
+          "sliding",
+          "fixed"
+         ]
+        }
+       },
+       "required": [
+        "wall",
+        "x",
+        "y",
+        "width"
+       ]
+      }
+     },
+     "columns": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        },
+        "size": {
+         "type": "number"
+        },
+        "round": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "x",
+        "y",
+        "size"
+       ]
+      }
+     },
+     "rooms": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "name": {
+         "type": "string",
+         "maxLength": 60
+        },
+        "x": {
+         "type": "number"
+        },
+        "y": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "name",
+        "x",
+        "y"
+       ]
+      }
+     },
+     "dimensions": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "text": {
+         "type": "string",
+         "maxLength": 30
+        },
+        "value_mm": {
+         "type": "number"
+        },
+        "x1": {
+         "type": "number"
+        },
+        "y1": {
+         "type": "number"
+        },
+        "x2": {
+         "type": "number"
+        },
+        "y2": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "text",
+        "value_mm",
+        "x1",
+        "y1",
+        "x2",
+        "y2"
+       ]
+      }
+     },
+     "note": {
+      "type": "string",
+      "maxLength": 500
+     }
+    },
+    "required": [
+     "walls",
+     "doors",
+     "windows",
+     "columns",
+     "rooms",
+     "dimensions"
+    ]
+   }
   }
  },
  "stage_meta": {
@@ -252,6 +500,9 @@
   ],
   "report": [
    "final_report"
+  ],
+  "read_plan": [
+   "read_plan"
   ]
  },
  "model_tools": [
@@ -293,6 +544,10 @@
   "build": "all",
   "check": "all",
   "revise": "all",
-  "report": "none"
- }
+  "report": "none",
+  "read_plan": "none"
+ },
+ "standalone_stages": [
+  "read_plan"
+ ]
 }

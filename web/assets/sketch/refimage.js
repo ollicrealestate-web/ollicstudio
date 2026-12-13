@@ -270,6 +270,9 @@ export class PictureScaleTool extends PictureTool {
     if (!len) { app.toast("Write the length as a number, with mm or m (for example 5000 mm, or 5.4 m).", true); this.picks = []; app.toolChanged(); return; }
     const k = len.mm / now;
     app.commit("Set picture scale", doc => { const r = doc.refImages.find(x => x.id === this.pic); scaleAbout(r, a, k); r.scaled = true; });
+    // Auto-convert was waiting for the scale: it carries on now
+    const after = app.afterPictureScale;
+    if (after && after.pic === this.pic) { app.afterPictureScale = null; this.picks = []; app.setTool("select"); after.run(); return; }
     app.toast(`Scale set: the two points are now ${fmtMm(len.mm)} apart${len.assumed ? ` (read as ${len.unit === "m" ? "metres" : "millimetres"})` : ""}. Click two more points to check another length, or press Esc.`);
     this.checking = true; this.picks = [];
     app.toolChanged();

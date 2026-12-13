@@ -71,7 +71,7 @@ export function drawAnnotations(view, app) {
   }
   const sc = scaleOf(app);
   for (const t of doc.texts || []) {
-    if (t.levelId !== app.levelId) continue;
+    if (t.levelId !== app.levelId || app.hiddenOption?.(t)) continue;
     const px = Math.max(7, (t.size || 2.5) * sc * view.s); // paper size x scale, in screen pixels
     view.label(t.p, t.text, { color: view.colorFor(t.id, "#e8e8ec"), size: px });
   }

@@ -5,7 +5,7 @@
 
 export const OPTION = "ai-proposal";
 export const OPTION_NAME = "AI proposal";
-const COLLS = ["details", "components"];
+const COLLS = ["details", "components", "walls", "openings", "texts"];   // walls, doors, windows and names come from Auto-convert
 
 export const inProposal = el => el?.option === OPTION;
 export const hasProposal = doc => COLLS.some(k => (doc[k] || []).some(inProposal)) || proposedOn(doc).length > 0;
@@ -31,12 +31,12 @@ export function proposeMaterial(el, material, face, planItem) {
 export function proposalItems(doc) {
   const plan = doc.settings?.ai?.plan || [], groups = new Map();
   const put = (key, planItem, id, isMat) => { if (!groups.has(key)) groups.set(key, { key, planItem, ids: [], materialIds: [] }); groups.get(key)[isMat ? "materialIds" : "ids"].push(id); };
-  for (const k of COLLS) for (const e of doc[k] || []) if (inProposal(e)) put(e.planItem != null ? `p${e.planItem}` : e.id, e.planItem ?? null, e.id, false);
+  for (const k of COLLS) for (const e of doc[k] || []) if (inProposal(e)) put(e.group ? `g:${e.group}` : e.planItem != null ? `p${e.planItem}` : e.id, e.planItem ?? null, e.id, false);
   for (const e of proposedOn(doc)) { const pi = e.proposed[OPTION].planItem; put(pi != null ? `p${pi}` : `m-${e.id}`, pi ?? null, e.id, true); }
   const out = [...groups.values()].map(g => {
     const p = plan.find(x => x.n === g.planItem);
-    const first = g.ids.map(id => [...doc.details, ...doc.components].find(e => e.id === id)).find(Boolean);
-    return { ...g, title: p?.text || (first ? first.name || first.kind : `Material on ${g.materialIds.join(", ")}`) };
+    const first = g.ids.map(id => COLLS.flatMap(k => doc[k] || []).find(e => e.id === id)).find(Boolean);
+    return { ...g, title: p?.text || first?.group || (first ? first.name || first.kind : `Material on ${g.materialIds.join(", ")}`) };
   });
   return out.sort((a, b) => (a.planItem ?? 1e9) - (b.planItem ?? 1e9));
 }
@@ -44,7 +44,9 @@ export function proposalItems(doc) {
 /** Accepts these elements (or proposed materials) into the model. */
 export function acceptIds(doc, ids) {
   const set = new Set(ids);
-  for (const k of COLLS) for (const e of doc[k]) if (set.has(e.id) && inProposal(e)) delete e.option;
+  for (const k of COLLS) for (const e of doc[k] || []) if (set.has(e.id) && inProposal(e)) { delete e.option; delete e.group; }
+  // a door or window accepted into a wall still in the proposal takes its wall with it
+  for (const o of doc.openings || []) if (set.has(o.id)) { const w = doc.walls.find(x => x.id === o.hostWallId); if (w && inProposal(w)) { delete w.option; delete w.group; } }
   for (const e of proposedOn(doc)) {
     if (!set.has(e.id)) continue;
     const p = e.proposed[OPTION];
@@ -56,7 +58,10 @@ export function acceptIds(doc, ids) {
 /** Removes these proposal elements (and proposed materials). */
 export function rejectIds(doc, ids) {
   const set = new Set(ids);
-  for (const k of COLLS) doc[k] = doc[k].filter(e => !(set.has(e.id) && inProposal(e)));
+  for (const k of COLLS) if (doc[k]) doc[k] = doc[k].filter(e => !(set.has(e.id) && inProposal(e)));
+  // doors and windows go with their wall
+  const walls = new Set(doc.walls.map(w => w.id));
+  doc.openings = doc.openings.filter(o => walls.has(o.hostWallId));
   for (const e of proposedOn(doc)) if (set.has(e.id)) dropProposed(e);
 }
 function dropProposed(e) { delete e.proposed[OPTION]; if (!Object.keys(e.proposed).length) delete e.proposed; }
