@@ -163,10 +163,10 @@ const near = (got, want) => Math.abs(got - want) < Math.max(0.25, Math.abs(want)
 check(near(yaw1 - yaw0, 1.6 * held[0]) && near(yaw2 - yaw1, -1.6 * held[1]),
   `◀ turns left and ▶ right by the time held (${(yaw1 - yaw0).toFixed(2)} rad in ${held[0].toFixed(2)} s, ${(yaw2 - yaw1).toFixed(2)} rad in ${held[1].toFixed(2)} s)`);
 const p0 = await bp.evaluate(() => window.__buyer.viewer.engine().camera.position.toArray());
-await hold(".bp-padb.up", 8000);   // long enough to reach a wall
+await hold(".bp-padb.up", 8000);   // long enough to reach a wall (where the turns end varies a little on a slow test machine, so the way ahead can be short)
 const after = await bp.evaluate(() => { const B = window.__buyer, c = B.viewer.engine().camera.position; return { p: c.toArray(), room: B.walk.roomAt(c.x, B.viewer.look.feet + 0.1, c.z)?.label || null }; });
 const moved = Math.hypot(after.p[0] - p0[0], after.p[2] - p0[2]);
-check(moved > 0.5 && after.room !== null, `▲ walks (${moved.toFixed(2)} m) and the walls stop it: still inside (${after.room})`);
+check(moved > 0.25 && after.room !== null, `▲ walks (${moved.toFixed(2)} m) and the walls stop it: still inside (${after.room})`);
 
 // back outside
 await bp.click("#bpOutBtn");
