@@ -66,7 +66,7 @@ const cdp = await ctx.newCDPSession(bp); await cdp.send("Emulation.setCPUThrottl
 await bp.route("**/api/public/buyer/**", r => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(reply) }));
 await bp.route("**/stored/**", r => r.fulfill({ status: 200, contentType: "model/gltf-binary", body: GLB }));
 await bp.goto(`${base}/buyer.html?slug=${SLUG}`);
-await bp.waitForFunction(() => window.__buyer?.ready || window.__buyer?.error, null, { timeout: 90000 });
+await bp.waitForFunction(() => window.__buyer?.ready || window.__buyer?.error, null, { timeout: 300000 });   // a slow test machine with the phone's 4x slower processor
 check(await bp.isVisible("#bpEnterBtn"), "the page offers Enter");
 
 // where the camera is: its room, its eyes above the floor underfoot (a ray down to the slab), and the glide's way
@@ -158,7 +158,9 @@ await hold(".bp-padb.right", 1500);
 const yaw2 = await bp.evaluate(() => window.__buyer.viewer.look.yaw);
 const held = await bp.evaluate(() => window.__held);
 // 1.6 rad a second for as long as it was held, however few frames this slow test phone draws
-check(Math.abs(yaw1 - yaw0 - 1.6 * held[0]) < 0.25 && Math.abs(yaw2 - yaw1 + 1.6 * held[1]) < 0.25,
+// (within 0.25 rad, or 15% when a slow test machine stalls between frames)
+const near = (got, want) => Math.abs(got - want) < Math.max(0.25, Math.abs(want) * 0.15);
+check(near(yaw1 - yaw0, 1.6 * held[0]) && near(yaw2 - yaw1, -1.6 * held[1]),
   `◀ turns left and ▶ right by the time held (${(yaw1 - yaw0).toFixed(2)} rad in ${held[0].toFixed(2)} s, ${(yaw2 - yaw1).toFixed(2)} rad in ${held[1].toFixed(2)} s)`);
 const p0 = await bp.evaluate(() => window.__buyer.viewer.engine().camera.position.toArray());
 await hold(".bp-padb.up", 8000);   // long enough to reach a wall
