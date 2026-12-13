@@ -49,7 +49,8 @@ const made = await page.evaluate(async () => {
   a.loadDoc(M.normalize(doc));
   return { dxf: E.planDxf(a, "lv-1").text };
 });
-writeFileSync(join(OUT, "roundtrip.dxf"), made.dxf);
+mkdirSync(join(OUT, "dxf_import"), { recursive: true });   // apart from the exports the sheet checker reads
+writeFileSync(join(OUT, "dxf_import", "roundtrip.dxf"), made.dxf);
 check(made.dxf.length > 1000, `the house exports as a DXF plan (${made.dxf.length.toLocaleString("en-GB")} characters)`);
 
 /** Imports a DXF through the dialog. route: "walls" or "trace"; level: a level id or "new". */
