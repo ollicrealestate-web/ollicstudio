@@ -5,7 +5,7 @@ import * as LV from "./levels.js";
 import { newId } from "./model.js";
 import { makeWall, checkWall } from "./walls.js";
 import { makeOpening, checkOpening } from "./openings.js";
-import { makeText } from "./annotate.js";
+import { makeText, makeDimension } from "./annotate.js";
 import { ROLES, guessRoles } from "./linestowalls.js";
 import { keepPicture } from "./importplan.js";
 import { checkDimensions } from "./pdfvector.js";
@@ -87,14 +87,15 @@ async function importDrawing(app, ui, { name, message, pdf = null }) {
  * Puts a conversion's result into the document (inside a commit): new types, walls, curved walls, doors and windows,
  * round columns, room names. With `proposal`, every new element goes into the AI proposal, in groups for its list.
  */
-export function putResult(doc, result, { levelId, M, report, height, proposal = false }) {
-  const tag = group => (proposal ? { option: "ai-proposal", source: "ai", group } : {});
+export function putResult(doc, result, { levelId, M, report, height, proposal = false, file = null, dims = false }) {
+  // the AI proposal's parts carry its tags; a CAD import's parts note only the file they came from (for the summary)
+  const tag = group => (proposal ? { option: "ai-proposal", source: "ai", group } : file ? { source: { file } } : {});
   const G = { walls: "Walls read from the plan", doors: "Doors read from the plan", windows: "Windows read from the plan", columns: "Columns read from the plan", rooms: "Room names read from the plan" };
   // new types first
   const typeFor = new Map();
   for (const t of result.newTypes.walls) { const x = { id: newId("wt"), name: t.name, thickness: t.value, core: t.value, function: t.value >= 200 ? "exterior" : "interior", color: "#e8e4dc" }; doc.wallTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
   for (const t of result.newTypes.doors) { const x = { id: newId("dt"), name: t.name, width: t.value, height: 2100, frame: 50, style: t.style || "single" }; doc.doorTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
-  for (const t of result.newTypes.windows) { const x = { id: newId("wn"), name: t.name, width: t.value, height: 1200, frame: 50, style: t.style || "casement", sill: 900 }; doc.windowTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
+  for (const t of result.newTypes.windows) { const x = { id: newId("wn"), name: t.name, width: t.value, height: t.height || 1200, frame: 50, style: t.style || "casement", sill: (t.height || 1200) > 1800 ? 0 : 900 }; doc.windowTypes.push(x); typeFor.set(t, x.id); report.made.types++; }
   const tid = o => o.typeId || typeFor.get(o.newType);
   const wallIds = [];
   for (const w of result.walls) {
@@ -122,6 +123,7 @@ export function putResult(doc, result, { levelId, M, report, height, proposal = 
     try { checkWall(doc, wall); doc.walls.push(wall); report.made.columns++; } catch { report.skipped++; }
   }
   for (const r of result.rooms.slice(0, 400)) { doc.texts.push(Object.assign(makeText(levelId, M(r.p), r.text), tag(G.rooms))); report.made.rooms++; }
+  if (dims) for (const d of (result.dims || []).slice(0, 2000)) { doc.dimensions.push(makeDimension(levelId, M(d.a), M(d.b), d.offset)); report.made.dims = (report.made.dims || 0) + 1; }
 }
 
 /** A small "working" dialog with a bar. */
@@ -154,6 +156,7 @@ function optionsDialog(app, ui, info, name) {
       <details class="ip-layers" open><summary>Layers (${info.layers.length}): what each one holds</summary>
         <div class="ip-laylist">${info.layers.slice(0, 300).map(l => `<label><span title="${esc(l.name)}">${esc(l.name)} <small>${fmt(l.count)}</small></span><select data-layer="${esc(l.name)}">${ROLES.map(r => `<option value="${r}"${r === roles[l.name] ? " selected" : ""}>${ROLE_NAMES[r]}</option>`).join("")}</select></label>`).join("")}</div>
       </details>
+      ${info.counts?.dims ? `<label class="ip-check"><input type="checkbox" id="ipDims"> Bring the drawing's ${fmt(info.counts.dims)} dimensions too</label>` : ""}
       ${unsupported.length ? `<p class="hint">Not used: ${unsupported.map(([k, n]) => `${fmt(n)} ${k.toLowerCase()}`).join(", ")}.</p>` : ""}
       <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button><button class="btn" type="button" id="ipTrace">Trace over it instead</button><button class="btn primary" type="button" id="ipWalls">Import as walls</button></div>`, d => {
       const cv = d.querySelector("#ipPrev"), g = cv.getContext("2d"), B = info.box;
@@ -199,7 +202,7 @@ function optionsDialog(app, ui, info, name) {
         app.savePrefs();
         const f = units()[1];
         ui.closeDialog();
-        resolve({ trace, toMm: f, units: units()[0], roles, levelId: lv, height: h, region: region && { x0: region.x0 * f, y0: region.y0 * f, x1: region.x1 * f, y1: region.y1 * f } });
+        resolve({ trace, toMm: f, units: units()[0], roles, dims: !!d.querySelector("#ipDims")?.checked, levelId: lv, height: h, region: region && { x0: region.x0 * f, y0: region.y0 * f, x1: region.x1 * f, y1: region.y1 * f } });
       };
       d.querySelector("#ipTrace").onclick = () => go(true);
       d.querySelector("#ipWalls").onclick = () => go(false);
@@ -257,7 +260,7 @@ async function apply(app, ui, { name, info, choice, result, lines }) {
         x: (pic.box.x0 + pic.box.x1) / 2 + dx, y: (pic.box.y0 + pic.box.y1) / 2 + dy, rotationDeg: 0, opacity: choice.trace ? 0.55 : 0.35, visible: true, locked: true, paper: false, scaled: true });
     }
     if (choice.trace || !result) return true;
-    putResult(doc, result, { levelId, M, report, height });
+    putResult(doc, result, { levelId, M, report, height, file: name.slice(0, 120), dims: choice.dims });
     report.issues.push(...result.issues.map(i => ({ ...i, at: M(i.at) })));
     if (info.pdf) for (const o of checkDimensions(info.pdf.drawing, choice.toMm).off.slice(0, 50))
       report.issues.push({ kind: "dim", text: `The dimension "${o.text}" measures ${fmt(o.reads)} mm at 1:${choice.toMm}: more than 1% off. Check the scale.`, at: M({ x: o.at.x * choice.toMm, y: o.at.y * choice.toMm }) });
@@ -285,7 +288,7 @@ export function reportDialog(app, ui) {
   const esc = ui.esc, m = r.made;
   const rows = (r.stats?.byThickness || []).slice(0, 8).map(t => `<tr><td>${fmt(t.thickness)} mm</td><td>${(t.length / 1000).toLocaleString("en-GB", { maximumFractionDigits: 1 })} m</td></tr>`).join("");
   ui.openDialog(`<h3>Imported: ${esc(r.name)}</h3>
-    <p>${[[m.walls, "wall"], [m.doors, "door"], [m.windows, "window"], [m.columns, "column"], [m.rooms, "room name"]].filter(([n], i) => i < 3 || n).map(([n, w]) => `<b>${fmt(n)}</b> ${w}${n === 1 ? "" : "s"}`).join(", ")}.${m.types ? ` ${fmt(m.types)} new types were added (named "imported").` : ""}</p>
+    <p>${[[m.walls, "wall"], [m.doors, "door"], [m.windows, "window"], [m.columns, "column"], [m.rooms, "room name"], [m.dims, "dimension"]].filter(([n], i) => i < 3 || n).map(([n, w]) => `<b>${fmt(n)}</b> ${w}${n === 1 ? "" : "s"}`).join(", ")}.${m.types ? ` ${fmt(m.types)} new types were added (named "imported").` : ""}</p>
     ${rows ? `<table class="ip-table"><tr><th>Wall thickness</th><th>Length</th></tr>${rows}</table>` : ""}
     ${r.far ? `<p class="hint">The drawing was far from its origin, so it was moved: its lower-left corner is now at 0,0.</p>` : ""}
     <p class="hint">The drawing is under the plan, locked, so you can compare. Show, hide or fade it in Insert &gt; Pictures. One Undo takes the whole import away.</p>
