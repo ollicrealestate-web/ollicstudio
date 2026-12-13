@@ -1,5 +1,5 @@
 // Reads and converts a DXF drawing away from the page, so a large drawing does not freeze Ollic Sketch.
-// Messages in: { op: "read", text } then { op: "convert", toMm, roles, region, wallTypes, doorTypes, windowTypes }.
+// Messages in: { op: "read", text } (or { op: "load", drawing } for a drawing already read, from a PDF) then { op: "convert", toMm, roles, region, wallTypes, doorTypes, windowTypes }.
 // Messages out: { op: "progress", f }, { op: "read", info }, { op: "convert", result, drawing }, { op: "error", message }.
 import { readDxf, scaleTo } from "./dxfread.js";
 import { linesToWalls } from "./linestowalls.js";
@@ -8,8 +8,8 @@ let drawing = null;
 self.onmessage = e => {
   const m = e.data;
   try {
-    if (m.op === "read") {
-      drawing = readDxf(m.text, { onProgress: f => self.postMessage({ op: "progress", f: f * 0.5 }) });
+    if (m.op === "read" || m.op === "load") {
+      drawing = m.op === "load" ? m.drawing : readDxf(m.text, { onProgress: f => self.postMessage({ op: "progress", f: f * 0.5 }) });
       const { segs, arcs, texts, dims, inserts, ...info } = drawing;
       self.postMessage({ op: "read", info: { ...info, preview: preview(drawing) } });
     } else if (m.op === "convert") {

@@ -5,7 +5,8 @@ import * as LV from "./levels.js";
 import { newId } from "./model.js";
 import { cachePut } from "./refimage.js";
 import { api } from "../api.js";
-import { importDxf } from "./importdxf.js";
+import { importDxf, importPdfDrawing } from "./importdxf.js";
+import { readPdfVectors, checkDimensions } from "./pdfvector.js";
 
 export const ACCEPT = ".png,.jpg,.jpeg,.webp,.heic,.heif,.pdf,.dxf,.dwg,image/png,image/jpeg,image/webp,image/heic,image/heif,application/pdf";
 const MAX_SIDE = 6000;          // pictures are kept at most this many pixels on the long side
@@ -106,6 +107,9 @@ export async function importPlan(app, ui, file) {
       const pdf = await openPdf(await file.arrayBuffer());
       const n = pdf.numPages > 1 ? await choosePage(app, ui, pdf, file.name) : 1;
       if (!n) return null;
+      // a page made by a CAD program has real lines: those are read exactly
+      const vec = await vectorPage(pdf, n);
+      if (vec) { pdf.destroy?.(); return importPdfDrawing(app, ui, vec.drawing, pdf.numPages > 1 ? `${name} (page ${n})` : name, vec.extra); }
       const r = await renderPdfPage(pdf, n);
       paperMm = r.paperMm;
       const blob = await new Promise(ok => r.canvas.toBlob(ok, "image/png"));
@@ -118,6 +122,21 @@ export async function importPlan(app, ui, file) {
   const where = await chooseLevel(app, ui, name, kind, pic);
   if (!where) { pic.bmp.close?.(); return null; }
   return place(app, { pic, name, where, kind, paperMm, fileName: `${name}.${pic.blob.type === "image/png" ? "png" : "jpg"}` });
+}
+
+const VECTOR_MIN = 60;   // straight lines on a page before it is a CAD drawing rather than a picture (a small, cleanly drawn house has about 100)
+const PAPERS = [["A0", 841, 1189], ["A1", 594, 841], ["A2", 420, 594], ["A3", 297, 420], ["A4", 210, 297]];
+/** A page's real lines, when it has enough of them: { drawing, extra: { scale, scaleFrom, paper } }, else null. */
+async function vectorPage(pdf, n) {
+  try {
+    const pdfjs = await loadPdfjs(), page = await pdf.getPage(n), d = await readPdfVectors(page, pdfjs);
+    if (d.straight < VECTOR_MIN) return null;
+    let scale = d.scaleText, scaleFrom = scale ? "sheet" : null;
+    if (!scale) { const implied = checkDimensions(d, null).implied; if (implied) { scale = implied; scaleFrom = "dimensions"; } }
+    const w = Math.round(Math.min(d.paperMm.w, d.paperMm.h)), h = Math.round(Math.max(d.paperMm.w, d.paperMm.h));
+    const named = PAPERS.find(([, a, b]) => Math.abs(a - w) <= 3 && Math.abs(b - h) <= 3);
+    return { drawing: d, extra: { scale, scaleFrom, paper: `${named ? named[0] + ", " : ""}${Math.round(d.paperMm.w)} x ${Math.round(d.paperMm.h)} mm` } };
+  } catch { return null; }   // the page's lines could not be read: it is used as a picture
 }
 
 /** A PDF with several pages: thumbnails first, pick the floor plan's page. */
