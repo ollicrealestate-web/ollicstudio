@@ -4,6 +4,7 @@
 // A picture is an element of doc.refImages (so it is saved with the sketch and every change to it can be undone):
 //   { id, levelId, name, key, file, pxW, pxH, mmPerPx, x, y, rotationDeg, opacity, visible, locked, paper }
 // (x, y) is where the picture's centre is on the plan (mm), mmPerPx its scale, rotationDeg its turn (anticlockwise).
+// mmPerPxY, when set, is the scale up and down (a picture given a width and a length that do not keep its proportions).
 // The picture itself is kept in this browser (IndexedDB, under `key`) and, once the sketch is saved to the account, in
 // the account's private "sketch-imports" folder (`file`); a browser without it fetches it from there.
 import * as G from "./geom.js";
@@ -46,21 +47,31 @@ const fmtMm = v => `${Math.round(v).toLocaleString("en-GB")} mm`;
 // ------------------------------------------------------------------ where a picture is
 const rad = d => (d * Math.PI) / 180;
 /** A pixel of the picture (u to the right, v down) on the plan (mm, y north). */
+export const kyOf = r => r.mmPerPxY || r.mmPerPx;
 export function pxToModel(r, u, v) {
-  const k = r.mmPerPx, dx = (u - r.pxW / 2) * k, dy = -(v - r.pxH / 2) * k, a = rad(r.rotationDeg || 0), c = Math.cos(a), s = Math.sin(a);
+  const k = r.mmPerPx, dx = (u - r.pxW / 2) * k, dy = -(v - r.pxH / 2) * kyOf(r), a = rad(r.rotationDeg || 0), c = Math.cos(a), s = Math.sin(a);
   return { x: r.x + dx * c - dy * s, y: r.y + dx * s + dy * c };
 }
 /** A point of the plan as a pixel of the picture. */
 export function modelToPx(r, p) {
   const a = rad(r.rotationDeg || 0), c = Math.cos(a), s = Math.sin(a), dx = p.x - r.x, dy = p.y - r.y;
   const lx = dx * c + dy * s, ly = -dx * s + dy * c;
-  return { u: lx / r.mmPerPx + r.pxW / 2, v: -ly / r.mmPerPx + r.pxH / 2 };
+  return { u: lx / r.mmPerPx + r.pxW / 2, v: -ly / kyOf(r) + r.pxH / 2 };
 }
 export const inside = (r, p) => { const q = modelToPx(r, p); return q.u >= 0 && q.v >= 0 && q.u <= r.pxW && q.v <= r.pxH; };
 export function corners(r) { return [[0, 0], [r.pxW, 0], [r.pxW, r.pxH], [0, r.pxH]].map(([u, v]) => pxToModel(r, u, v)); }
 export function boxOf(r) { const c = corners(r), xs = c.map(p => p.x), ys = c.map(p => p.y); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; }
 /** The picture scaled by k about point p (p stays where it is). */
-export function scaleAbout(r, p, k) { r.mmPerPx *= k; r.x = p.x + (r.x - p.x) * k; r.y = p.y + (r.y - p.y) * k; }
+export function scaleAbout(r, p, k) { r.mmPerPx *= k; if (r.mmPerPxY) r.mmPerPxY *= k; r.x = p.x + (r.x - p.x) * k; r.y = p.y + (r.y - p.y) * k; }
+/** The picture's real size (mm): w across, l up and down (as the picture stands, before any turn). */
+export const sizeOf = r => ({ w: r.pxW * r.mmPerPx, l: r.pxH * kyOf(r) });
+/** Sets the picture's real size (mm), its centre staying where it is. Without `l`, its proportions are kept. */
+export function resize(r, w, l = null) {
+  r.mmPerPx = w / r.pxW;
+  if (l == null || Math.abs(l / r.pxH - r.mmPerPx) / r.mmPerPx < 1e-6) delete r.mmPerPxY;
+  else r.mmPerPxY = l / r.pxH;
+  r.scaled = true;
+}
 /** The picture turned by `deg` (anticlockwise) about point p. */
 export function rotateAbout(r, p, deg) {
   const a = rad(deg), c = Math.cos(a), s = Math.sin(a), dx = r.x - p.x, dy = r.y - p.y;
@@ -113,8 +124,8 @@ export class Pictures {
     for (const r of this.shown()) {
       const bmp = this.bitmap(r);
       ctx.save();
-      const c = view.toScreen({ x: r.x, y: r.y }), k = view.s * r.mmPerPx;
-      ctx.translate(c.x, c.y); ctx.rotate(-rad(r.rotationDeg || 0)); ctx.scale(k, k);
+      const c = view.toScreen({ x: r.x, y: r.y }), k = view.s * r.mmPerPx, ky = view.s * kyOf(r);
+      ctx.translate(c.x, c.y); ctx.rotate(-rad(r.rotationDeg || 0)); ctx.scale(k, ky);
       if (bmp) {
         ctx.globalAlpha = Math.max(0.05, Math.min(1, this.preview.get(r.id) ?? r.opacity ?? 0.5));
         // on the dark plan a paper drawing is shown light-on-dark, like the plan's own lines ("as on paper" keeps it)
@@ -131,9 +142,10 @@ export class Pictures {
         const t = this.missing(r) ? `${r.name}: not in this browser${r.file ? "" : " (it was not saved to your account)"}` : `Opening ${r.name}…`;
         ctx.font = "12px Archivo, system-ui, sans-serif"; ctx.fillStyle = COLORS.underlay; ctx.textAlign = "center"; ctx.fillText(t, c.x, c.y);
       }
-      if (r.locked === false && this.app.tool?.name?.startsWith("picture")) {   // an unlocked picture shows its edge while a picture tool is on
+      const picked = this.app.selection?.has(r.id), over = this.app.hoverId === r.id;
+      if (picked || over || (r.locked === false && this.app.tool?.name?.startsWith("picture"))) {   // its edge: selected, under the pointer, or a picture tool is on
         const pts = corners(r).map(p => view.toScreen(p));
-        ctx.strokeStyle = COLORS.sel; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath();
+        ctx.strokeStyle = picked ? COLORS.sel : over ? COLORS.hover : COLORS.sel; ctx.lineWidth = picked ? 2 : 1; ctx.setLineDash(picked ? [] : [5, 4]); ctx.beginPath();
         pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
       }
     }
@@ -148,7 +160,7 @@ export class Pictures {
     if (!r) return null;
     const bmp = this.bitmap(r);
     if (!bmp) return null;
-    const q = modelToPx(r, p), R = Math.max(2, Math.min(48, Math.ceil(radiusMm / r.mmPerPx)));
+    const q = modelToPx(r, p), R = Math.max(2, Math.min(48, Math.ceil(radiusMm / Math.min(r.mmPerPx, kyOf(r)))));
     const x0 = Math.max(0, Math.floor(q.u) - R), y0 = Math.max(0, Math.floor(q.v) - R);
     const x1 = Math.min(r.pxW, Math.floor(q.u) + R + 1), y1 = Math.min(r.pxH, Math.floor(q.v) + R + 1), w = x1 - x0, h = y1 - y0;
     if (w < 2 || h < 2) return null;

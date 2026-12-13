@@ -3,7 +3,7 @@
 // exactly and turned into walls, doors and windows (importdxf.js); DWG gets a plain "save as DXF" message.
 import * as LV from "./levels.js";
 import { newId } from "./model.js";
-import { cachePut, boxOf } from "./refimage.js";
+import { cachePut, boxOf, resize, parseLength } from "./refimage.js";
 import { startAutoConvert } from "./autoconvertui.js";
 import { api } from "../api.js";
 import { importDxf, importPdfDrawing } from "./importdxf.js";
@@ -172,6 +172,11 @@ function chooseLevel(app, ui, name, kind, pic) {
       <div class="ip-thumb"><canvas id="ipThumb"></canvas><div><b>${esc(name)}</b><small>${pic.w.toLocaleString("en-GB")} x ${pic.h.toLocaleString("en-GB")} pixels${pic.reduced ? " (reduced to 6,000 on the long side)" : ""}</small></div></div>
       <label>Put it on <select id="ipLevel">${lvs.map(l => `<option value="${esc(l.id)}"${l.id === app.levelId ? " selected" : ""}>${esc(l.name)}</option>`).join("")}${full ? "" : `<option value="new">A new level above the top one</option>`}</select></label>
       <label id="ipNewRow" hidden>Height of the new level above the top one <input type="number" id="ipHeight" min="2000" max="10000" step="50" value="3000"> mm</label>
+      <fieldset class="ip-scale"><legend>Real size (if you know it)</legend>
+        <div class="ip-size"><label>Width (across) <input id="ipW" inputmode="decimal" placeholder="e.g. 12 m" autocomplete="off"></label><label>Length (up and down) <input id="ipL" inputmode="decimal" placeholder="e.g. 9 m" autocomplete="off"></label></div>
+        <label class="ip-check"><input type="checkbox" id="ipKeep" checked> Keep proportions (type one; the other follows)</label>
+        <small class="hint" id="ipSizeNote">Leave empty to set the scale from a length you know after placing it. You can also change the size later: click the picture.</small>
+      </fieldset>
       <div class="ip-route"><b>Auto-convert with Ollic AI</b><small>Ollic AI reads the walls, doors and windows; they come in as a proposal on top of the plan, to check, accept or discard. A quick start you check.</small></div>
       <div class="ip-route"><b>Trace over it myself</b><small>The plan is placed under your drawing, faded. Set its scale from one length you know, then draw the walls on top with the normal tools; clicks snap to the plan's lines. As exact as your clicks.</small></div>
       <div class="actions"><button class="btn" type="button" id="ipCancel">Cancel</button><button class="btn" type="button" id="ipTrace">Trace over it myself</button><button class="btn primary" type="button" id="ipAuto">Auto-convert with Ollic AI</button></div>`, d => {
@@ -183,10 +188,32 @@ function chooseLevel(app, ui, name, kind, pic) {
       const tg = thumb.getContext("2d"); tg.imageSmoothingQuality = "high"; tg.drawImage(src, 0, 0, thumb.width, thumb.height);
       d.querySelector("#ipLevel").onchange = e => { d.querySelector("#ipNewRow").hidden = e.target.value !== "new"; };
       d.querySelector("#ipCancel").onclick = () => { ui.closeDialog(); resolve(null); };
+      // the real size: with proportions kept, typing one fills in the other
+      const W = d.querySelector("#ipW"), L = d.querySelector("#ipL"), K = d.querySelector("#ipKeep"), note = d.querySelector("#ipSizeNote");
+      const show = mm => (mm >= 1000 ? `${+(mm / 1000).toFixed(3)} m` : `${Math.round(mm)} mm`);
+      const follow = from => {
+        if (!K.checked) return;
+        const v = parseLength(from.value);
+        if (!v) return;
+        const other = from === W ? L : W, mm = from === W ? (v.mm * pic.h) / pic.w : (v.mm * pic.w) / pic.h;
+        other.value = show(mm);
+      };
+      W.oninput = () => follow(W); L.oninput = () => follow(L);
+      K.onchange = () => { if (K.checked) follow(W.value ? W : L); };
+      const sizeOf = () => {
+        const w = W.value.trim() ? parseLength(W.value) : null, l = L.value.trim() ? parseLength(L.value) : null;
+        if ((W.value.trim() && !w) || (L.value.trim() && !l)) return { bad: true };
+        if (!w && !l) return null;
+        if (K.checked || !w || !l) { const mmW = w ? w.mm : (l.mm * pic.w) / pic.h; return { w: mmW, l: (mmW * pic.h) / pic.w }; }
+        return { w: w.mm, l: l.mm };
+      };
       const go = route => {
         const lv = d.querySelector("#ipLevel").value, h = +d.querySelector("#ipHeight").value;
         if (lv === "new" && !(h >= 2000 && h <= 10000)) { app.toast("Give the new level a height between 2,000 and 10,000 mm.", true); return; }
-        ui.closeDialog(); resolve({ levelId: lv, height: h, route });
+        const size = sizeOf();
+        if (size?.bad) { note.textContent = "Type a length like 12 m, 12000 mm or 1200 cm."; note.classList.add("ip-warn"); return; }
+        if (size && (size.w < 100 || size.l < 100 || size.w > 1e7 || size.l > 1e7)) { note.textContent = "That size is out of range (100 mm to 10 km)."; note.classList.add("ip-warn"); return; }
+        ui.closeDialog(); resolve({ levelId: lv, height: h, route, size });
       };
       d.querySelector("#ipTrace").onclick = () => go("trace");
       d.querySelector("#ipAuto").onclick = () => go("auto");
@@ -217,13 +244,21 @@ async function place(app, ui, { pic, name, where, kind, paperMm, fileName }) {
   const ok = app.commit("Import plan", doc => {
     if (levelId === "new") levelId = LV.addLevelAbove(doc, where.height).id;
     doc.refImages = doc.refImages || [];
-    doc.refImages.push({ id, levelId, name: name.slice(0, 120), key, file, kind, pxW: pic.w, pxH: pic.h, mmPerPx, x: v.cx, y: v.cy, rotationDeg: 0,
-      opacity: 0.5, visible: true, locked: false, paper: false, ...(paperMm ? { paperMm } : {}) });
+    const r = { id, levelId, name: name.slice(0, 120), key, file, kind, pxW: pic.w, pxH: pic.h, mmPerPx, x: v.cx, y: v.cy, rotationDeg: 0,
+      opacity: 0.5, visible: true, locked: false, paper: false, ...(paperMm ? { paperMm } : {}) };
+    if (where.size) resize(r, where.size.w, where.size.l);   // the real size typed before import: its scale is set
+    doc.refImages.push(r);
     return true;
   });
   if (!ok) return null;
   if (app.levelId !== levelId) app.setLevel?.(levelId);
-  if (where.route === "auto") { app.plan.fit(boxOf(app.doc.refImages.find(x => x.id === id))); app.redraw(); await startAutoConvert(app, ui, id); return id; }
+  if (where.size || where.route === "auto") { app.plan.fit(boxOf(app.doc.refImages.find(x => x.id === id))); app.redraw(); }
+  if (where.route === "auto") { await startAutoConvert(app, ui, id); return id; }
+  if (where.size) {
+    app.setTool("wall");
+    app.toast(`Plan placed at ${(where.size.w / 1000).toLocaleString("en-GB", { maximumFractionDigits: 3 })} m by ${(where.size.l / 1000).toLocaleString("en-GB", { maximumFractionDigits: 3 })} m. Draw over it; click the picture to change its size or delete it.`);
+    return id;
+  }
   app.setTool("pictureScale");
   app.toast("Plan placed. Now set its scale: click the two ends of a length you know.");
   return id;
